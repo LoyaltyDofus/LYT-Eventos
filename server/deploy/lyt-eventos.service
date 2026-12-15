@@ -1,0 +1,39 @@
+[Unit]
+Description=LYT Eventos (alianza Loyalty - Dofus Touch)
+After=network.target
+
+[Service]
+Type=simple
+User=__USER__
+Group=__USER__
+WorkingDirectory=__APP__
+ExecStart=/usr/bin/node __APP__/src/server.js
+Restart=always
+RestartSec=3
+Environment=NODE_ENV=production
+# --- Endurecimiento: el proceso solo puede escribir en data/ ---
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=__APP__/data
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+UMask=0077
+MemoryMax=1G
+
+[Install]
+WantedBy=multi-user.target

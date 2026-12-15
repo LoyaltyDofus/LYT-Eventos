@@ -1,0 +1,29 @@
+{
+  "name": "lyt-eventos",
+  "version": "1.0.0",
+  "description": "Plataforma de eventos y torneos PvP de la alianza Loyalty (LYT) - Dofus Touch",
+  "main": "src/server.js",
+  "type": "commonjs",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "create-admin": "node src/scripts/create-admin.js",
+    "analyze": "node src/scripts/analyze-cli.js",
+    "backup": "node src/scripts/backup.js",
+    "verify-audit": "node src/scripts/verify-audit.js"
+  },
+  "dependencies": {
+    "@fontsource/fredoka": "^5.3.1",
+    "@fontsource/roboto": "^5.3.1",
+    "better-sqlite3": "^13.2.0",
+    "exifr": "^7.1.3",
+    "express": "^4.22.3",
+    "helmet": "^9.0.0",
+    "multer": "^2.5.0",
+    "qrcode": "^1.5.4",
+    "sharp": "^0.35.6"
+  }
+}
