@@ -1,10 +1,10 @@
-import { el, api, windowBox, teamTag, ROLE, chip } from '../core.js';
+import { el, api, windowBox, teamTag, ROLE, chip, icon } from '../core.js';
 
 export async function teamsView() {
   const teams = await api('GET', '/teams');
-  return windowBox('Equipos de la alianza', teams.length ? el('div', { class: 'grid g3' }, teams.map((t) => el('a', { class: 'tile', href: `#/equipos/${t.id}`, style: { display: 'block', borderTop: `4px solid ${t.color}` } },
+  return [el('div', { class: 'pagehead' }, el('h1', {}, 'Equipos'), el('p', {}, 'Los equipos que compiten dentro de la alianza.')), teams.length ? el('div', { class: 'grid g3' }, teams.map((t) => el('a', { class: 'tile', href: `#/equipos/${t.id}`, style: { borderTop: `4px solid ${t.color}` } },
     el('h3', {}, teamTag(t.name, t.color)), t.motto ? el('p', { class: 'small muted' }, `“${t.motto}”`) : null,
-    el('div', { class: 'small' }, '👥 ', t.members, ' integrantes', t.captain ? [' · Capitán: ', el('b', {}, t.captain)] : '')))) : el('div', { class: 'empty' }, 'Aún no hay equipos.'));
+    el('div', { class: 'small' }, '👥 ', t.members, ' integrantes', t.captain ? [' · Capitán: ', el('b', {}, t.captain)] : '')))) : el('div', { class: 'empty' }, icon('users'), 'Aún no hay equipos.')];
 }
 
 export async function teamDetailView(id) {

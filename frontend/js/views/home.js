@@ -1,58 +1,79 @@
-import { state, el, api, windowBox, fmtDate, countdown, PHASE, KIND, chip, teamTag, fmtDay, asset } from '../core.js';
+import { state, el, api, windowBox, fmtDate, fmtDay, countdown, PHASE, KIND, chip, teamTag, asset, icon, countUp, bigClock } from '../core.js';
 
-export function standingsTable(rows, { compact = false } = {}) {
-  if (!rows.length) return el('div', { class: 'empty' }, 'Aún no hay puntos registrados.');
+/** Clasificación con barras animadas */
+export function board(rows, { limit } = {}) {
+  if (!rows.length) return el('div', { class: 'empty' }, icon('trophy'), 'Aún no hay puntos. ¡Sube el primer combate!');
   const myTeam = state.me && state.me.team && state.me.team.id;
-  return el('div', { class: 'tablewrap' }, el('table', { class: 't' },
-    el('thead', {}, el('tr', {}, el('th', {}, '#'), el('th', {}, 'Equipo'), el('th', { class: 'num' }, 'Puntos'),
-      compact ? null : [el('th', { class: 'num' }, 'Combates'), el('th', { class: 'num' }, 'Victorias'), el('th', { class: 'num' }, 'Derrotas'),
-        el('th', { class: 'num' }, 'Eliminados'), el('th', { class: 'num' }, 'Def. prisma'), el('th', { class: 'num' }, 'Def. recaud.'), el('th', { class: 'num' }, 'Ajustes')])),
-    el('tbody', {}, rows.map((t, i) => el('tr', { class: t.id === myTeam ? 'me' : '' },
-      el('td', {}, el('span', { class: `rank r${i + 1}` }, i + 1)),
-      el('td', {}, el('a', { href: `#/equipos/${t.id}` }, teamTag(t.name, t.color))),
-      el('td', { class: 'num' }, el('b', { class: 'gold' }, t.points)),
-      compact ? null : [el('td', { class: 'num' }, t.fights), el('td', { class: 'num' }, t.wins), el('td', { class: 'num' }, t.losses), el('td', { class: 'num' }, t.kills),
-        el('td', { class: 'num' }, t.prism_def), el('td', { class: 'num' }, t.collector_def), el('td', { class: 'num' }, t.adjustments)])))));
+  const max = Math.max(1, ...rows.map((r) => r.points));
+  const list = limit ? rows.slice(0, limit) : rows;
+  const bars = [];
+  const node = el('div', { class: 'board' }, list.map((t, i) => {
+    const bar = el('i', { style: { background: t.color } });
+    bars.push([bar, Math.max(2, (t.points / max) * 100)]);
+    const pts = el('span', {}, '0');
+    countUp(pts, t.points, 1000);
+    return el('div', { class: 'board-row' + (t.id === myTeam ? ' me' : '') },
+      el('span', { class: `rank r${i + 1}` }, i + 1),
+      el('div', {}, el('a', { class: 'name', href: `#/equipos/${t.id}`, style: { color: 'inherit' } }, teamTag(t.name, t.color), t.id === myTeam ? chip('Tu equipo', 'gold') : null),
+        el('div', { class: 'bar' }, bar)),
+      el('div', { class: 'pts' }, pts, el('small', {}, 'pts')));
+  }));
+  requestAnimationFrame(() => requestAnimationFrame(() => bars.forEach(([b, w]) => { b.style.width = `${w}%`; })));
+  return node;
 }
+// compatibilidad con otras vistas
+export function standingsTable(rows) { return board(rows); }
 
 export function eventCard(e) {
-  return el('a', { href: `#/eventos/${e.id}`, class: 'tile', style: { display: 'block', color: 'inherit', textDecoration: 'none' } },
-    el('div', { class: 'row between' }, el('h3', { style: { margin: 0 } }, e.name), chip(...PHASE[e.phase])),
-    el('div', { class: 'small muted' }, KIND[e.kind], ' · ', fmtDay(e.start_at), ' → ', fmtDay(e.end_at)),
-    e.description ? el('p', { class: 'small pre' }, e.description.slice(0, 180)) : null,
-    e.phase === 'current' ? el('div', { class: 'small' }, 'Termina en ', countdown(e.end_at)) : e.phase === 'upcoming' ? el('div', { class: 'small' }, 'Empieza en ', countdown(e.start_at)) : null);
+  return el('a', { href: `#/eventos/${e.id}`, class: 'tile eventcard' },
+    el('div', { class: 'ec-top', style: { backgroundImage: `url("${asset(e.banner) || 'img/dofus-touch-2026.jpg'}")` } }),
+    el('div', { class: 'ec-body' },
+      el('div', { class: 'row' }, chip(...PHASE[e.phase]), el('span', { class: 'small muted' }, KIND[e.kind])),
+      el('h3', {}, e.name),
+      el('div', { class: 'small muted' }, fmtDay(e.start_at), ' al ', fmtDay(e.end_at)),
+      e.phase === 'current' ? el('div', { class: 'small', style: { marginTop: '6px' } }, 'Termina en ', countdown(e.end_at))
+        : e.phase === 'upcoming' ? el('div', { class: 'small', style: { marginTop: '6px' } }, 'Empieza en ', countdown(e.start_at)) : null));
 }
 
 export async function homeView() {
   const d = await api('GET', '/home');
   const me = state.me;
   const h = d.highlight;
-  const hero = el('div', { class: 'hero' },
-    el('img', { class: 'banner', src: asset(d.banner), alt: 'Dofus Touch ' + d.season_year }),
+  const first = (me.display_name || '').split(' ')[0];
+  const myTeam = me.team && h && h.standings ? h.standings.findIndex((t) => t.id === me.team.id) : -1;
+  const live = h && h.phase === 'current';
+
+  const hero = el('section', { class: 'hero' },
+    el('img', { class: 'banner', src: asset(d.banner), alt: '' }),
     el('div', { class: 'overlay' },
-      el('img', { src: 'img/lyt-shield.png', alt: 'LYT' }),
-      el('div', {},
-        el('h1', {}, h ? h.name : `Temporada ${d.season_year}`),
-        h ? el('div', {}, chip(...PHASE[h.phase]), ' ', KIND[h.kind], ' · ',
-          h.phase === 'current' ? ['Termina en ', countdown(h.end_at)] : ['Empieza en ', countdown(h.start_at)]) : el('div', { class: 'muted' }, 'Sin eventos activos por ahora'),
-        h ? el('div', { class: 'row', style: { marginTop: '10px' } },
-          el('a', { class: 'btn gold', href: `#/eventos/${h.id}` }, 'Ver evento'),
-          h.kind === 'pvp_puntos' && h.phase === 'current' ? el('a', { class: 'btn', href: `#/eventos/${h.id}/subir` }, '📸 Subir combate') : null) : null)));
+      el('div', { class: 'meta' }, `Hola, ${first}`),
+      el('h1', {}, h ? h.name : 'Sin eventos por ahora'),
+      h ? el('div', { class: 'row' }, chip(PHASE[h.phase][0], PHASE[h.phase][1] + (live ? ' live' : '')), el('span', { class: 'meta' }, KIND[h.kind])) : el('p', { class: 'meta' }, 'Cuando los admins creen un evento lo verás aquí.'),
+      h ? el('div', {}, el('div', { class: 'small muted', style: { marginBottom: '6px' } }, live ? 'Termina en' : 'Empieza en'), bigClock(live ? h.end_at : h.start_at)) : null,
+      myTeam >= 0 ? el('p', { style: { margin: '4px 0 0', fontWeight: 700 } }, 'Tu equipo va ', el('span', { class: 'gold' }, `${myTeam + 1}º lugar`), ` con ${h.standings[myTeam].points} puntos.`) : null,
+      h ? el('div', { class: 'row', style: { marginTop: '6px' } },
+        live && h.kind === 'pvp_puntos' ? el('a', { class: 'btn lg', href: `#/eventos/${h.id}/subir` }, icon('camera'), 'Subir combate') : null,
+        el('a', { class: 'btn ghost', href: `#/eventos/${h.id}` }, 'Ver evento')) : null));
+
+  const actions = el('div', { class: 'actions-grid' },
+    el('a', { class: 'action main', href: h && live ? `#/eventos/${h.id}/subir` : '#/subir' }, el('div', { class: 'ico' }, icon('camera')),
+      el('div', {}, el('b', {}, 'Subir combate'), el('span', {}, 'Manda la captura de tu pelea y gana puntos para tu equipo.'))),
+    el('a', { class: 'action', href: '#/drafts' }, el('div', { class: 'ico' }, icon('dice')),
+      el('div', {}, el('b', {}, 'Drafts'), el('span', {}, 'Elige mapas y clases por turnos contra otro equipo.'))),
+    el('a', { class: 'action', href: '#/mis-envios' }, el('div', { class: 'ico' }, icon('list')),
+      el('div', {}, el('b', {}, 'Mis envíos'), el('span', {}, 'Revisa si tus capturas fueron aprobadas.'))));
 
   const left = [
-    h && h.kind === 'pvp_puntos' ? windowBox('Clasificación en vivo', standingsTable(h.standings, { compact: true })) : null,
-    windowBox('Anuncios', d.announcements.length ? el('div', { class: 'stack' }, d.announcements.map((a) => el('div', { class: 'tile' },
+    h && h.kind === 'pvp_puntos' ? windowBox('Clasificación', board(h.standings, { limit: 8 }), { ico: 'trophy', actions: el('a', { class: 'btn ghost sm', href: `#/eventos/${h.id}` }, 'Ver todo') }) : null,
+    windowBox('Anuncios', d.announcements.length ? el('div', { class: 'stack' }, d.announcements.map((a) => el('article', { class: 'tile' },
       el('div', { class: 'row between' }, el('h3', { style: { margin: 0 } }, a.pinned ? '📌 ' : '', a.title), el('span', { class: 'small muted' }, fmtDate(a.created_at))),
-      el('p', { class: 'pre', style: { marginBottom: 0 } }, a.body), el('div', { class: 'small muted' }, '— ', a.author || 'Admin')))) : el('div', { class: 'empty' }, 'Sin anuncios.')),
+      el('p', { class: 'pre', style: { margin: '8px 0 4px' } }, a.body), el('div', { class: 'small muted' }, a.author || 'Admin')))) : el('div', { class: 'empty' }, icon('info'), 'No hay anuncios.'), { ico: 'flag' }),
   ];
   const right = [
-    windowBox('Mi ficha', el('dl', { class: 'kv' },
-      el('dt', {}, 'Equipo'), el('dd', {}, me.team ? el('a', { href: `#/equipos/${me.team.id}` }, teamTag(me.team.name, me.team.color)) : el('span', { class: 'warn' }, 'Sin equipo asignado')),
-      el('dt', {}, 'Gremio'), el('dd', {}, me.guild ? me.guild.name : '—', ' · ', me.guild_rank),
-      el('dt', {}, 'Personajes'), el('dd', {}, me.characters.filter((c) => c.status === 'approved').map((c) => c.name).join(', ') || '—'))),
-    windowBox('Drafts en vivo', d.live_drafts.length ? el('div', { class: 'stack' }, d.live_drafts.map((x) => el('a', { class: 'tile', href: `#/drafts/${x.code}`, style: { display: 'block' } },
-      x.a, ' vs ', x.b, ' ', chip(x.status === 'running' ? 'En curso' : 'Esperando', x.status === 'running' ? 'lime' : 'warn')))) : el('div', { class: 'empty' }, 'No hay drafts activos.')),
-    d.upcoming.length ? windowBox('Próximos eventos', el('div', { class: 'stack' }, d.upcoming.map(eventCard))) : null,
+    windowBox('Drafts en vivo', d.live_drafts.length ? el('div', { class: 'stack' }, d.live_drafts.map((x) => el('a', { class: 'tile row between', href: `#/drafts/${x.code}` },
+      el('span', { style: { fontWeight: 700 } }, x.a, el('span', { class: 'muted' }, ' vs '), x.b), x.status === 'running' ? chip('En vivo', 'lime live') : chip('Esperando', 'warn')))) : el('div', { class: 'empty' }, icon('dice'), 'No hay drafts ahora.'), { ico: 'dice' }),
+    d.upcoming.length ? windowBox('Próximos eventos', el('div', { class: 'stack' }, d.upcoming.map(eventCard)), { ico: 'calendar' }) : null,
+    !me.team ? windowBox('Sin equipo', el('p', { class: 'muted' }, 'Todavía no tienes equipo. Pide a un administrador que te asigne uno para que tus combates sumen puntos.'), { ico: 'alert' }) : null,
   ];
-  return [hero, el('div', { class: 'grid side' }, el('div', {}, left), el('div', {}, right))];
+  return [hero, actions, el('div', { class: 'grid side' }, el('div', {}, left), el('div', {}, right))];
 }

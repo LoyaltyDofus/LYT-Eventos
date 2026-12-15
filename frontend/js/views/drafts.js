@@ -1,4 +1,4 @@
-import { state, el, api, windowBox, toast, chip, fmtDate, mount, itemIcon, teamTag, isAdmin, formToObject, stream } from '../core.js';
+import { state, el, api, windowBox, toast, chip, fmtDate, mount, itemIcon, teamTag, isAdmin, formToObject, stream, icon } from '../core.js';
 import { onLeave } from '../app.js';
 
 const ACT = { ban: 'Ban', pick: 'Pick' };
@@ -19,17 +19,17 @@ export async function draftsView() {
     el('div', {}, el('label', {}, 'Segundos por elección'), el('input', { name: 'seconds', type: 'number', min: 10, max: 300, value: '30' })),
     el('div', { class: 'stack' }, el('label', { class: 'check' }, el('input', { type: 'checkbox', name: 'exclusive_picks' }), 'Picks exclusivos (una clase elegida no la puede tomar el rival)'),
       el('label', { class: 'check' }, el('input', { type: 'checkbox', name: 'random_sides' }), 'Sortear quién es A y quién es B'))),
-  el('button', { class: 'btn gold', type: 'submit' }, 'Crear draft de práctica'));
+  el('button', { class: 'btn gold block', type: 'submit' }, 'Crear draft'));
 
   const statusChip = (s) => chip({ running: 'En curso', waiting: 'Esperando', done: 'Terminado', cancelled: 'Cancelado' }[s], { running: 'lime', waiting: 'warn', done: 'ok', cancelled: 'bad' }[s]);
-  return el('div', { class: 'grid side' },
+  return [el('div', { class: 'pagehead' }, el('h1', {}, 'Drafts'), el('p', {}, 'Cada equipo prohíbe y elige mapas y clases por turnos, como en KTArena.')), el('div', { class: 'grid side' },
     windowBox('Drafts', list.length ? el('div', { class: 'tablewrap' }, el('table', { class: 't' },
       el('thead', {}, el('tr', {}, el('th', {}, 'Enfrentamiento'), el('th', {}, 'Tipo'), el('th', {}, 'Estado'), el('th', {}, 'Creado'), el('th', {}, ''))),
       el('tbody', {}, list.map((d) => el('tr', {},
         el('td', {}, teamTag(d.a, d.a_color), ' vs ', teamTag(d.b, d.b_color)), el('td', {}, d.practice ? 'Práctica' : el('b', { class: 'gold' }, d.event || 'Oficial')),
         el('td', {}, statusChip(d.status)), el('td', { class: 'small' }, fmtDate(d.created_at)),
-        el('td', {}, el('a', { class: 'btn sm', href: `#/drafts/${d.code}` }, d.status === 'done' ? 'Ver' : 'Entrar'))))))) : el('div', { class: 'empty' }, 'Aún no hay drafts.')),
-    windowBox('Nuevo draft de práctica', el('div', {}, el('p', { class: 'small muted' }, 'Mapas de Koliseo y clases, por turnos: ban/pick alternado como en KTArena. Los drafts oficiales de torneo los crean los admins desde cada partida.'), form)));
+        el('td', {}, el('a', { class: 'btn sm', href: `#/drafts/${d.code}` }, d.status === 'done' ? 'Ver' : 'Entrar'))))))) : el('div', { class: 'empty' }, icon('dice'), 'Aún no hay drafts.'), { ico: 'list' }),
+    windowBox('Practicar un draft', el('div', {}, el('p', { class: 'small muted' }, 'Crea un draft de práctica contra otro equipo y comparte el enlace. Los drafts oficiales los crean los admins desde cada partida del torneo.'), form), { ico: 'plus' }))];
 }
 
 export async function draftRoomView(id) {
@@ -47,8 +47,9 @@ export async function draftRoomView(id) {
     return el('div', { class: 'slots' }, planned.map((p) => {
       const a = done.find((x) => x.step === p.i);
       const it = a ? findItem(pool, a.itemId) : null;
-      return el('div', { class: `slot ${p.action}${a && a.random ? ' random' : ''}`, title: a && a.random ? 'Elegido al azar por tiempo' : '' },
-        el('div', { class: 'ic' }, it ? itemIcon(it, pool) : (view.status === 'running' && view.step === p.i ? '…' : '')),
+      const cur = view.status === 'running' && view.step === p.i;
+      return el('div', { class: `slot ${p.action}${a ? ' filled' : ''}${cur ? ' current' : ''}${a && a.random ? ' random' : ''}`, title: a && a.random ? 'Elegido al azar por tiempo' : '' },
+        el('div', { class: 'ic' }, it ? itemIcon(it, pool) : cur ? '?' : ''),
         el('div', {}, a ? a.name : ACT[p.action]));
     }));
   };
@@ -58,10 +59,19 @@ export async function draftRoomView(id) {
     const step = v.status === 'running' ? v.seq[v.step] : null;
     const myTurn = step && v.myTeam === step.team;
     root.style.setProperty('--colA', v.teams.A.color); root.style.setProperty('--colB', v.teams.B.color);
-    const timer = el('div', { class: 'timer' }, v.status === 'done' ? '✔' : v.status === 'cancelled' ? '✕' : v.status === 'waiting' ? '—' : '');
+    const timer = el('div', { class: 'timer' }, v.status === 'done' ? '✓' : v.status === 'cancelled' ? '×' : v.status === 'waiting' ? '…' : '');
+    const NS = 'http://www.w3.org/2000/svg', R = 52, C = 2 * Math.PI * R;
+    const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', '0 0 120 120');
+    const mk = (cls) => { const c = document.createElementNS(NS, 'circle'); c.setAttribute('cx', 60); c.setAttribute('cy', 60); c.setAttribute('r', R); c.setAttribute('class', cls); svg.appendChild(c); return c; };
+    mk('bg'); const fg = mk('fg'); fg.setAttribute('stroke-dasharray', C); fg.setAttribute('stroke-dashoffset', v.status === 'running' ? 0 : C * (v.status === 'done' ? 0 : 1));
+    const ring = el('div', { class: 'timer-ring' }, svg, timer);
     clearInterval(clockIv);
     if (v.status === 'running' && v.deadline) {
-      const tick = () => { const s = Math.max(0, Math.ceil((v.deadline - (Date.now() - v.skew)) / 1000)); timer.textContent = s; timer.classList.toggle('low', s <= 5); };
+      const tick = () => {
+        const ms = Math.max(0, v.deadline - (Date.now() - v.skew)); const s = Math.ceil(ms / 1000);
+        timer.textContent = s; ring.classList.toggle('low', s <= 5);
+        fg.setAttribute('stroke-dashoffset', C * (1 - ms / (v.seconds * 1000)));
+      };
       tick(); clockIv = setInterval(tick, 250);
     }
     const teamCard = (side) => el('div', { class: 'team-card' + (step && step.team === side ? ' turn' : '') },
@@ -76,7 +86,8 @@ export async function draftRoomView(id) {
     if (v.status === 'waiting') {
       center = el('div', { class: 'center stack' },
         el('p', {}, 'El draft empieza cuando ambos equipos marquen "Listo".'),
-        v.myTeam && !v.ready[v.myTeam] ? el('button', { class: 'btn gold', onclick: () => api('POST', `/drafts/${v.id}/ready`).catch((e) => toast(e.message, true)) }, '¡Listo!') : null,
+        v.myTeam && !v.ready[v.myTeam] ? el('button', { class: 'btn gold lg', onclick: () => api('POST', `/drafts/${v.id}/ready`).catch((e) => toast(e.message, true)) }, icon('check'), 'Estamos listos') : null,
+        v.myTeam && v.ready[v.myTeam] ? el('p', { class: 'ok' }, 'Tu equipo está listo. Esperando al rival…') : null,
         !v.myTeam ? el('p', { class: 'muted' }, 'Estás como espectador.') : null);
     } else if (v.status === 'running') {
       const pool = v.pools[step.pool];
@@ -85,7 +96,10 @@ export async function draftRoomView(id) {
         try { await api('POST', `/drafts/${v.id}/pick`, { item_id: selected }); selected = null; } catch (e) { toast(e.message, true); confirm.disabled = false; }
       } }, step.action === 'ban' ? '🚫 Confirmar ban' : '✅ Confirmar pick');
       center = el('div', { class: 'stack' },
-        el('div', { class: 'row between' }, el('h3', { style: { margin: 0 } }, myTurn ? `Tu turno: ${ACT[step.action]} de ${POOL[step.pool]}` : `Turno de ${v.teams[step.team].name}: ${ACT[step.action]} de ${POOL[step.pool]}`), myTurn ? confirm : null),
+        el('div', { class: 'turnbanner' + (myTurn ? '' : ' wait') }, myTurn
+          ? `¡Tu turno! ${step.action === 'ban' ? 'Prohíbe' : 'Elige'} ${step.pool === 'map' ? 'un mapa' : 'una clase'}`
+          : `Espera: ${v.teams[step.team].name} está ${step.action === 'ban' ? 'prohibiendo' : 'eligiendo'} ${step.pool === 'map' ? 'un mapa' : 'una clase'}`),
+        myTurn ? el('div', { class: 'row between' }, el('span', { class: 'small muted' }, 'Toca una opción y confirma (o tócala dos veces).'), confirm) : null,
         el('div', { class: 'pool' + (step.pool === 'map' ? ' maps' : '') }, pool.map((it) => {
           const avail = v.available.includes(it.id);
           return el('div', { class: `pool-item${avail ? '' : ' off'}${selected === it.id ? ' sel' : ''}`, onclick: () => { if (!avail || !myTurn) return; selected = it.id; draw(); }, ondblclick: () => { if (avail && myTurn) { selected = it.id; confirm.click(); } } },
@@ -104,7 +118,7 @@ export async function draftRoomView(id) {
       el('button', { class: 'btn dark sm', onclick: () => { if (confirm('¿Reiniciar el draft desde cero?')) api('POST', `/admin/drafts/${v.id}/control`, { op: 'reset' }).catch((e) => toast(e.message, true)); } }, 'Reiniciar')) : null;
 
     mount(root, windowBox(`Draft ${v.practice ? 'de práctica' : v.event ? '· ' + v.event : 'oficial'}`, el('div', { class: 'stack' },
-      el('div', { class: 'draft-head' }, teamCard('A'), el('div', {}, timer, el('div', { class: 'small muted center' }, `${v.seconds}s por acción`)), teamCard('B')),
+      el('div', { class: 'draft-head' }, teamCard('A'), ring, teamCard('B')),
       seqBar, center, adminBar,
       el('div', { class: 'small muted' }, 'Comparte este enlace: ', el('code', {}, `${location.origin}${location.pathname}#/drafts/${v.code}`), '. Si se acaba el tiempo, se elige al azar.')),
     { actions: el('a', { class: 'btn dark sm', href: '#/drafts' }, '← Drafts') }));

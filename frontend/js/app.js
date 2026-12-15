@@ -1,5 +1,5 @@
-import { state, el, mount, api, toast, isAdmin, ROLE, setToken, API } from './core.js';
-import { loginView, registerView, twoFaView, pendingView } from './views/auth.js';
+import { state, el, mount, api, toast, isAdmin, ROLE, setToken, API, icon } from './core.js';
+import { loginView, twoFaView, pendingView } from './views/auth.js';
 import { homeView } from './views/home.js';
 import { eventsView, eventDetailView } from './views/events.js';
 import { submitView, mySubmissionsView } from './views/submit.js';
@@ -15,21 +15,22 @@ let cleanup = null;
 export function onLeave(fn) { cleanup = fn; }
 
 const routes = [
-  [/^#\/login$/, loginView, 'public'],
-  [/^#\/registro$/, registerView, 'public'],
+  [/^#\/login$/, () => loginView('login'), 'public'],
+  [/^#\/registro$/, () => loginView('register'), 'public'],
   [/^#\/2fa$/, twoFaView, 'auth'],
   [/^#\/pendiente$/, pendingView, 'auth'],
-  [/^#\/$|^#?$/, homeView],
-  [/^#\/eventos$/, eventsView],
-  [/^#\/eventos\/(\d+)$/, eventDetailView],
-  [/^#\/eventos\/(\d+)\/subir$/, submitView],
-  [/^#\/mis-envios$/, mySubmissionsView],
-  [/^#\/drafts$/, draftsView],
-  [/^#\/drafts\/([\w-]+)$/, draftRoomView],
-  [/^#\/equipos$/, teamsView],
-  [/^#\/equipos\/(\d+)$/, teamDetailView],
-  [/^#\/perfil$/, profileView],
-  [/^#\/admin(?:\/(\w+))?$/, adminView, 'admin'],
+  [/^#\/$|^#?$/, homeView, null, 'home'],
+  [/^#\/eventos$/, eventsView, null, 'events'],
+  [/^#\/eventos\/(\d+)$/, eventDetailView, null, 'events'],
+  [/^#\/subir$/, submitView, null, 'upload'],
+  [/^#\/eventos\/(\d+)\/subir$/, submitView, null, 'upload'],
+  [/^#\/mis-envios$/, mySubmissionsView, null, 'me'],
+  [/^#\/drafts$/, draftsView, null, 'drafts'],
+  [/^#\/drafts\/([\w-]+)$/, draftRoomView, null, 'drafts'],
+  [/^#\/equipos$/, teamsView, null, 'me'],
+  [/^#\/equipos\/(\d+)$/, teamDetailView, null, 'me'],
+  [/^#\/perfil$/, profileView, null, 'me'],
+  [/^#\/admin(?:\/(\w+))?$/, adminView, 'admin', 'admin'],
 ];
 
 export async function loadMe() {
@@ -40,22 +41,43 @@ export async function loadMe() {
   return r;
 }
 
-function layout(content) {
+const NAV = [
+  { key: 'home', href: '#/', ico: 'home', label: 'Inicio' },
+  { key: 'events', href: '#/eventos', ico: 'trophy', label: 'Eventos' },
+  { key: 'upload', href: '#/subir', ico: 'camera', label: 'Subir', upload: true },
+  { key: 'drafts', href: '#/drafts', ico: 'dice', label: 'Drafts' },
+  { key: 'me', href: '#/perfil', ico: 'user', label: 'Yo' },
+];
+
+function navBtn(n, active) {
+  if (n.upload) {
+    return el('a', { class: 'navbtn upload' + (active === n.key ? ' active' : ''), href: n.href, title: 'Subir combate' },
+      el('div', { class: 'egg' }, icon(n.ico)), el('span', {}, n.label));
+  }
+  return el('a', { class: 'navbtn' + (active === n.key ? ' active' : ''), href: n.href }, icon(n.ico), n.label);
+}
+
+function layout(content, active) {
   const me = state.me;
-  const nav = el('nav', { class: 'nav' },
-    [['#/', 'Inicio'], ['#/eventos', 'Eventos'], ['#/drafts', 'Drafts'], ['#/equipos', 'Equipos'], ['#/mis-envios', 'Mis envíos'], ...(isAdmin() ? [['#/admin', 'Administración']] : [])]
-      .map(([h, t]) => el('a', { href: h, class: (location.hash || '#/') === h || (h !== '#/' && location.hash.startsWith(h)) ? 'active' : '' }, t)));
-  return [
-    el('header', { class: 'topbar' },
-      el('a', { class: 'brand', href: '#/' }, el('img', { src: 'img/lyt-shield.png', alt: 'LYT' }), el('div', {}, el('b', {}, 'LYT Eventos'), el('span', {}, 'Alianza Loyalty'))),
-      el('button', { class: 'btn dark sm menu-toggle', onclick: () => nav.classList.toggle('open') }, '☰'),
-      nav,
-      el('div', { class: 'userbox' },
-        el('a', { href: '#/perfil', class: 'small' }, me.display_name, ' · ', ROLE[me.role]),
-        el('button', { class: 'btn dark sm', onclick: logout }, 'Salir'))),
-    el('main', { class: 'container' }, content),
-    el('footer', { class: 'foot' }, 'LYT · Loyalty — Dofus Touch. Sitio de la alianza; Dofus Touch es marca de Ankama.'),
-  ];
+  const adminBtn = isAdmin() ? el('a', { class: 'navbtn' + (active === 'admin' ? ' active' : ''), href: '#/admin' }, icon('shield'), 'Admin') : null;
+  return el('div', { class: 'shell' },
+    el('aside', { class: 'rail' },
+      el('a', { href: '#/' }, el('img', { class: 'crest', src: 'img/lyt-shield.png', alt: 'Inicio LYT' })),
+      NAV.map((n) => navBtn(n, active)),
+      el('div', { class: 'spacer' }),
+      adminBtn,
+      el('button', { class: 'navbtn', style: { background: 'none', border: 0, cursor: 'pointer' }, onclick: logout }, icon('logout'), 'Salir')),
+    el('div', { class: 'main' },
+      el('div', { class: 'topline' },
+        el('a', { href: '#/', class: 'row brandline', style: { color: 'inherit', textDecoration: 'none' } },
+          el('img', { src: 'img/lyt-shield.png', alt: '', style: { width: '34px' } }), el('b', { style: { fontFamily: 'Fredoka', fontSize: '1.15rem', color: 'var(--gold)' } }, 'LYT Eventos')),
+        el('div', { class: 'who' },
+          isAdmin() ? el('a', { class: 'btn dark sm', href: '#/admin' }, icon('shield'), 'Admin') : null,
+          el('a', { href: '#/perfil', class: 'row', style: { color: 'inherit', textDecoration: 'none' } },
+            el('span', { class: 'small' }, me.display_name), el('span', { class: 'avatar' }, (me.display_name || '?').slice(0, 1).toUpperCase())))),
+      el('main', { class: 'container' }, el('div', { class: 'page' }, content)),
+      el('footer', { class: 'foot' }, 'Alianza Loyalty · Dofus Touch es una marca de Ankama')),
+    el('nav', { class: 'tabbar' }, NAV.map((n) => navBtn(n, active))));
 }
 
 async function logout() {
@@ -68,7 +90,7 @@ export async function render() {
   if (cleanup) { try { cleanup(); } catch (e) { /* */ } cleanup = null; }
   const hash = location.hash || '#/';
   let match = null;
-  for (const [re, view, kind] of routes) { const m = hash.match(re); if (m) { match = { view, kind, params: m.slice(1) }; break; } }
+  for (const [re, view, kind, nav] of routes) { const m = hash.match(re); if (m) { match = { view, kind, nav, params: m.slice(1) }; break; } }
   if (!match) { location.hash = '#/'; return; }
   if (state.me === null || state.me === undefined) { try { await loadMe(); } catch (e) { state.me = null; } }
   const me = state.me;
@@ -82,19 +104,19 @@ export async function render() {
   if (state.need2fa && hash !== '#/2fa') { location.hash = '#/2fa'; return; }
   if (match.kind === 'auth') { mount(app, await match.view(...match.params)); return; }
   if (match.kind === 'admin' && !isAdmin()) { location.hash = '#/'; return; }
-  mount(app, layout(el('div', { class: 'empty' }, 'Cargando…')));
+  mount(app, layout([el('div', { class: 'skeleton', style: { height: '220px' } }), el('div', { class: 'skeleton' })], match.nav));
   try {
     const content = await match.view(...match.params);
-    mount(app, layout(content));
+    mount(app, layout(content, match.nav));
     window.scrollTo(0, 0);
   } catch (e) {
     if (e.code === 'NEED_2FA_SETUP') { toast(e.message, true); location.hash = '#/perfil'; return; }
-    mount(app, layout(el('div', { class: 'window' }, el('div', { class: 'wbody empty' }, e.message || 'Error'))));
+    mount(app, layout(el('div', { class: 'window' }, el('div', { class: 'wbody empty' }, icon('alert'), e.message || 'Algo salió mal. Recarga la página.')), match.nav));
   }
 }
 
 window.addEventListener('hashchange', render);
 if (!API) {
-  mount(app, el('div', { class: 'auth-wrap' }, el('div', { class: 'window' }, el('div', { class: 'wbody' },
-    el('h2', {}, 'Falta configurar la API'), el('p', {}, 'Define la variable LYT_API_URL en GitHub (Settings → Secrets and variables → Actions → Variables) y vuelve a publicar.')))));
+  mount(app, el('div', { class: 'auth' }, el('div', { class: 'auth-panel', style: { maxWidth: '480px' } },
+    el('h1', {}, 'Falta configurar la API'), el('p', { class: 'sub' }, 'Define la variable LYT_API_URL en GitHub (Settings → Secrets and variables → Actions → Variables) y vuelve a publicar.'))));
 } else render();

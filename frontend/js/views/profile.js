@@ -1,4 +1,4 @@
-import { state, el, api, windowBox, toast, chip, formToObject, mount, ROLE } from '../core.js';
+import { state, el, api, windowBox, toast, chip, formToObject, mount, ROLE, icon, setToken, isAdmin } from '../core.js';
 import { loadMe, render } from '../app.js';
 
 export async function profileView() {
@@ -40,8 +40,13 @@ export async function profileView() {
       } }, 'Activar verificación en 2 pasos'));
   }
 
-  return el('div', { class: 'grid g2' },
-    windowBox('Mi perfil', el('dl', { class: 'kv' },
+  const quick = el('div', { class: 'actions-grid' },
+    el('a', { class: 'action', href: '#/mis-envios' }, el('div', { class: 'ico' }, icon('list')), el('div', {}, el('b', {}, 'Mis envíos'), el('span', {}, 'Estado de tus capturas'))),
+    el('a', { class: 'action', href: me.team ? `#/equipos/${me.team.id}` : '#/equipos' }, el('div', { class: 'ico' }, icon('users')), el('div', {}, el('b', {}, me.team ? me.team.name : 'Equipos'), el('span', {}, 'Tu equipo y sus integrantes'))),
+    isAdmin() ? el('a', { class: 'action', href: '#/admin' }, el('div', { class: 'ico' }, icon('shield')), el('div', {}, el('b', {}, 'Administración'), el('span', {}, 'Aprobar, revisar y configurar')))
+      : el('button', { class: 'action', style: { cursor: 'pointer', font: 'inherit', textAlign: 'left' }, onclick: async () => { try { await api('POST', '/auth/logout'); } catch (e) { /* */ } setToken(null); state.me = null; location.hash = '#/login'; } }, el('div', { class: 'ico' }, icon('logout')), el('div', {}, el('b', {}, 'Salir'), el('span', {}, 'Cerrar sesión en este dispositivo'))));
+  return [el('div', { class: 'pagehead' }, el('h1', {}, me.display_name), el('p', {}, ROLE[me.role], me.team ? ` del equipo ${me.team.name}` : '')), quick, el('div', { class: 'grid g2' },
+    windowBox('Mis datos', el('dl', { class: 'kv' },
       el('dt', {}, 'Usuario'), el('dd', {}, me.username),
       el('dt', {}, 'Nombre'), el('dd', {}, me.display_name),
       el('dt', {}, 'Celular'), el('dd', {}, me.phone),
@@ -55,6 +60,7 @@ export async function profileView() {
         el('span', {}, c.name, ' ', chip(c.status === 'approved' ? 'Aprobado' : c.status === 'pending' ? 'Pendiente' : 'Rechazado', c.status === 'approved' ? 'ok' : c.status === 'pending' ? 'warn' : 'bad')),
         el('button', { class: 'btn red sm', onclick: async () => { if (!confirm(`¿Quitar ${c.name}?`)) return; try { await api('DELETE', `/auth/me/characters/${c.id}`); render(); } catch (e) { toast(e.message, true); } } }, 'Quitar')))),
       charForm)),
-    windowBox('Seguridad · Verificación en 2 pasos', twofa),
-    windowBox('Cambiar contraseña', pwForm));
+    windowBox('Verificación en 2 pasos', twofa, { ico: 'shield' }),
+    windowBox('Cambiar contraseña', pwForm, { ico: 'key' })),
+    isAdmin() ? el('button', { class: 'btn ghost', onclick: async () => { try { await api('POST', '/auth/logout'); } catch (e) { /* */ } setToken(null); state.me = null; location.hash = '#/login'; } }, icon('logout'), 'Salir') : null];
 }
