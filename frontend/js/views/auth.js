@@ -34,7 +34,7 @@ function scene(banner, card) {
   const stop = motes(canvas);
   onLeave(stop);
   return el('div', { class: 'auth' },
-    el('div', { class: 'auth-bg', 'aria-hidden': 'true' }, el('img', { src: banner, alt: '' }), el('div', { class: 'rays' }), canvas),
+    el('div', { class: 'auth-bg', 'aria-hidden': 'true' }, el('img', { src: 'img/bg-1920.jpg', srcset: 'img/bg-1920.jpg 1920w, img/bg-3840.jpg 3840w', sizes: '100vw', alt: '' }), el('div', { class: 'rays' }), canvas),
     el('div', { class: 'auth-card' },
       el('img', { class: 'auth-crest', src: 'img/lyt-shield.png', alt: 'Escudo de la alianza Loyalty' }),
       card,
@@ -66,7 +66,7 @@ export async function loginView(mode = 'login') {
   const bReg = el('button', { type: 'button', class: mode === 'register' ? 'on' : '', onclick: () => show('register') }, 'Crear cuenta');
   seg.append(bLogin, bReg);
   const body = el('div');
-  panel.append(el('h1', {}, 'LYT Eventos'), el('p', { class: 'sub' }, 'Torneos y guerras PvP de la alianza Loyalty'), seg, body);
+  panel.append(el('img', { class: 'auth-banner', src: banner, alt: 'Dofus Touch' }), el('h1', {}, 'LYT Eventos'), el('p', { class: 'sub' }, 'Torneos y guerras PvP de la alianza Loyalty'), seg, body);
 
   async function show(m) {
     seg.classList.toggle('right', m === 'register'); bLogin.classList.toggle('on', m === 'login'); bReg.classList.toggle('on', m === 'register');

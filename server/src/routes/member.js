@@ -14,6 +14,8 @@ const { TYPE_LABELS } = require('../analyzer/fight');
 
 const r = express.Router();
 r.use(sec.requireAuth);
+// Los datos de prueba solo los ve el superadmin
+const T = (req) => (req.user.role === 'superadmin' ? '' : ' AND is_test = 0');
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -25,15 +27,16 @@ function eventPhase(e) {
   const t = Date.now();
   return t < e.start_at ? 'upcoming' : t > e.end_at ? 'past' : 'current';
 }
+const siteBanner = () => db.prepare("SELECT value FROM settings WHERE key = 'banner'").get().value;
 function eventSummary(e) {
   return {
     id: e.id, name: e.name, kind: e.kind, description: e.description, start_at: e.start_at, end_at: e.end_at,
-    phase: eventPhase(e), banner: e.banner,
+    phase: eventPhase(e), banner: e.banner || siteBanner(), is_test: !!e.is_test,
   };
 }
 
 r.get('/home', (req, res) => {
-  const events = db.prepare('SELECT * FROM events WHERE published = 1 ORDER BY start_at DESC').all();
+  const events = db.prepare(`SELECT * FROM events WHERE published = 1${T(req)} ORDER BY start_at DESC`).all();
   const current = events.filter((e) => eventPhase(e) === 'current');
   const upcoming = events.filter((e) => eventPhase(e) === 'upcoming').reverse().slice(0, 3);
   const highlight = current[0] || upcoming[0] || null;
@@ -41,14 +44,14 @@ r.get('/home', (req, res) => {
     banner: db.prepare("SELECT value FROM settings WHERE key = 'banner'").get().value,
     season_year: db.prepare("SELECT value FROM settings WHERE key = 'season_year'").get().value,
     current: current.map(eventSummary), upcoming: upcoming.map(eventSummary),
-    highlight: highlight ? { ...eventSummary(highlight), standings: highlight.kind === 'pvp_puntos' ? standings(highlight.id).slice(0, 5) : [] } : null,
+    highlight: highlight ? { ...eventSummary(highlight), standings: highlight.kind === 'pvp_puntos' ? standings(highlight.id) : [] } : null,
     announcements: db.prepare('SELECT a.id, a.title, a.body, a.pinned, a.created_at, u.display_name author FROM announcements a LEFT JOIN users u ON u.id = a.created_by ORDER BY a.pinned DESC, a.created_at DESC LIMIT 6').all(),
-    live_drafts: db.prepare(`SELECT d.id, d.code, ta.name a, tb.name b, d.status FROM drafts d JOIN teams ta ON ta.id=d.team_a JOIN teams tb ON tb.id=d.team_b WHERE d.status IN ('waiting','running') ORDER BY d.created_at DESC LIMIT 5`).all(),
+    live_drafts: db.prepare(`SELECT d.id, d.code, ta.name a, tb.name b, d.status FROM drafts d JOIN teams ta ON ta.id=d.team_a JOIN teams tb ON tb.id=d.team_b WHERE d.status IN ('waiting','running')${req.user.role === 'superadmin' ? '' : ' AND d.is_test = 0'} ORDER BY d.created_at DESC LIMIT 5`).all(),
   });
 });
 
 r.get('/events', (req, res) => {
-  const all = db.prepare('SELECT * FROM events WHERE published = 1 ORDER BY start_at DESC').all().map(eventSummary);
+  const all = db.prepare(`SELECT * FROM events WHERE published = 1${T(req)} ORDER BY start_at DESC`).all().map(eventSummary);
   res.json({ current: all.filter((e) => e.phase === 'current'), upcoming: all.filter((e) => e.phase === 'upcoming').reverse(), past: all.filter((e) => e.phase === 'past') });
 });
 
@@ -65,7 +68,7 @@ function restrictionsView(e) {
 }
 
 r.get('/events/:id', wrap(async (req, res) => {
-  const e = db.prepare('SELECT * FROM events WHERE id = ? AND published = 1').get(int(req.params.id, 'id'));
+  const e = db.prepare(`SELECT * FROM events WHERE id = ? AND published = 1${T(req)}`).get(int(req.params.id, 'id'));
   if (!e) throw new HttpError(404, 'Evento no encontrado');
   const focus = e.focus_alliance_id ? db.prepare('SELECT id, name, tag FROM alliances WHERE id = ?').get(e.focus_alliance_id) : null;
   const teams = db.prepare(`SELECT t.id, t.name, t.color FROM teams t WHERE t.id IN (SELECT team_id FROM event_teams WHERE event_id = ?) ORDER BY t.name`).all(e.id);
@@ -103,17 +106,17 @@ r.get('/alliances', (req, res) => res.json(db.prepare('SELECT id, name, tag FROM
 r.get('/catalog', (req, res) => res.json({
   classes: db.prepare('SELECT id, name, icon FROM classes WHERE active = 1 ORDER BY name').all(),
   maps: db.prepare('SELECT id, name, image FROM maps WHERE active = 1 ORDER BY name').all(),
-  teams: db.prepare('SELECT id, name, color FROM teams WHERE active = 1 ORDER BY name').all(),
+  teams: db.prepare(`SELECT id, name, color, is_test FROM teams WHERE active = 1${T(req)} ORDER BY name`).all(),
 }));
 
 r.get('/teams', (req, res) => {
   const teams = db.prepare(`SELECT t.id, t.name, t.color, t.motto, c.display_name captain,
       (SELECT COUNT(*) FROM users u WHERE u.team_id = t.id AND u.status = 'active') members
-    FROM teams t LEFT JOIN users c ON c.id = t.captain_id WHERE t.active = 1 ORDER BY t.name`).all();
+    FROM teams t LEFT JOIN users c ON c.id = t.captain_id WHERE t.active = 1${T(req).replace('is_test', 't.is_test')} ORDER BY t.name`).all();
   res.json(teams);
 });
 r.get('/teams/:id', wrap(async (req, res) => {
-  const t = db.prepare('SELECT id, name, color, motto, captain_id FROM teams WHERE id = ? AND active = 1').get(int(req.params.id, 'id'));
+  const t = db.prepare(`SELECT id, name, color, motto, captain_id FROM teams WHERE id = ? AND active = 1${T(req)}`).get(int(req.params.id, 'id'));
   if (!t) throw new HttpError(404, 'Equipo no encontrado');
   const members = db.prepare(`SELECT u.id, u.display_name, u.guild_rank, u.role, g.name guild,
       (SELECT GROUP_CONCAT(c.name, ', ') FROM characters c WHERE c.user_id = u.id AND c.status = 'approved') characters
@@ -168,10 +171,16 @@ r.get('/submissions/:id/images/:img', wrap(async (req, res) => {
 r.get('/drafts', (req, res) => {
   res.json(db.prepare(`SELECT d.id, d.code, d.status, d.practice, d.created_at, d.finished_at, ta.name a, ta.color a_color, tb.name b, tb.color b_color, e.name event
     FROM drafts d JOIN teams ta ON ta.id = d.team_a JOIN teams tb ON tb.id = d.team_b LEFT JOIN events e ON e.id = d.event_id
+    ${req.user.role === 'superadmin' ? '' : 'WHERE d.is_test = 0'}
     ORDER BY CASE d.status WHEN 'running' THEN 0 WHEN 'waiting' THEN 1 ELSE 2 END, d.created_at DESC LIMIT 60`).all());
 });
-r.get('/drafts/:id', wrap(async (req, res) => res.json(drafts.publicView(drafts.load(req.params.id), req.user))));
-r.get('/drafts/:id/stream', sec.rateLimit('sse', 60, 60e3), wrap(async (req, res) => drafts.subscribe(req, res, req.params.id)));
+function loadVisibleDraft(req) {
+  const d = drafts.load(req.params.id);
+  if (d.is_test && req.user.role !== 'superadmin') throw new HttpError(404, 'Draft no encontrado');
+  return d;
+}
+r.get('/drafts/:id', wrap(async (req, res) => res.json(drafts.publicView(loadVisibleDraft(req), req.user))));
+r.get('/drafts/:id/stream', sec.rateLimit('sse', 60, 60e3), wrap(async (req, res) => { loadVisibleDraft(req); drafts.subscribe(req, res, req.params.id); }));
 r.post('/drafts', sec.rateLimit('draftnew', 10, 3600e3, (req) => `u${req.user.id}`), wrap(async (req, res) => {
   const b = req.body || {};
   const teamA = int(b.team_a, 'Equipo A', { min: 1 }), teamB = int(b.team_b, 'Equipo B', { min: 1 });

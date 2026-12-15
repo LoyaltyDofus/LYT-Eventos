@@ -34,7 +34,7 @@ function standings(eventId) {
   const teams = db.prepare(`
     SELECT t.id, t.name, t.color, t.motto FROM teams t
     WHERE t.id IN (SELECT team_id FROM event_teams WHERE event_id = ?)
-       OR (NOT EXISTS (SELECT 1 FROM event_teams WHERE event_id = ?) AND t.active = 1)`).all(eventId, eventId);
+       OR (NOT EXISTS (SELECT 1 FROM event_teams WHERE event_id = ?) AND t.active = 1 AND t.is_test = 0)`).all(eventId, eventId);
   const subs = db.prepare(`SELECT team_id, result, fight_type, enemies_killed, COALESCE(points_override, points) p
     FROM submissions WHERE event_id = ? AND status = 'approved'`).all(eventId);
   const adj = db.prepare('SELECT team_id, SUM(points) p FROM adjustments WHERE event_id = ? GROUP BY team_id').all(eventId);

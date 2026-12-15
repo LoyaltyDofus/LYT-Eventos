@@ -36,7 +36,7 @@ r.get('/overview', (req, res) => {
   res.json({
     pending_users: db.prepare("SELECT COUNT(*) c FROM users WHERE status = 'pending'").get().c,
     pending_characters: db.prepare("SELECT COUNT(*) c FROM characters c JOIN users u ON u.id = c.user_id WHERE c.status = 'pending' AND u.status = 'active'").get().c,
-    pending_reviews: db.prepare("SELECT COUNT(*) c FROM submissions WHERE status = 'pending_review'").get().c,
+    pending_reviews: db.prepare("SELECT COUNT(*) c FROM submissions WHERE status = 'pending_review' AND event_id IN (SELECT id FROM events WHERE is_test = 0)").get().c,
     users: db.prepare("SELECT COUNT(*) c FROM users WHERE status = 'active'").get().c,
     submissions_today: db.prepare('SELECT COUNT(*) c FROM submissions WHERE created_at > ?').get(Date.now() - 864e5).c,
     rejected_today: db.prepare("SELECT COUNT(*) c FROM submissions WHERE status = 'rejected' AND created_at > ?").get(Date.now() - 864e5).c,
@@ -137,7 +137,7 @@ r.post('/users/:id/characters', wrap(async (req, res) => {
 
 // ---------- Catálogos simples: equipos, gremios, alianzas ----------
 function simpleCrud(table, fields) {
-  r.get(`/${table}`, (req, res) => res.json(db.prepare(`SELECT * FROM ${table} ORDER BY name`).all()));
+  r.get(`/${table}`, (req, res) => res.json(db.prepare(`SELECT * FROM ${table} ${table === 'teams' && !isSuper(req) ? 'WHERE is_test = 0' : ''} ORDER BY name`).all()));
   r.post(`/${table}`, wrap(async (req, res) => {
     const vals = fields.map((f) => f.parse(req.body[f.name]));
     const row = db.prepare(`INSERT INTO ${table}(${fields.map((f) => f.name).join(',')}${table !== 'classes' && table !== 'maps' ? ',created_at' : ''}) VALUES (${fields.map(() => '?').join(',')}${table !== 'classes' && table !== 'maps' ? ',?' : ''})`)
@@ -216,7 +216,7 @@ function parseRestrictions(b) {
 }
 
 r.get('/events', (req, res) => {
-  const evs = db.prepare('SELECT * FROM events ORDER BY start_at DESC').all();
+  const evs = db.prepare(`SELECT * FROM events ${isSuper(req) ? '' : 'WHERE is_test = 0'} ORDER BY start_at DESC`).all();
   const et = db.prepare('SELECT event_id, team_id, seed FROM event_teams').all();
   res.json(evs.map((e) => ({ ...e, scoring: scoringOf(e), restrictions: jsonParse(e.restrictions, {}), teams: et.filter((x) => x.event_id === e.id).map((x) => x.team_id) })));
 });
@@ -286,15 +286,15 @@ r.get('/events/:id/export.csv', wrap(async (req, res) => {
 r.get('/submissions', (req, res) => {
   const status = ['pending_review', 'approved', 'rejected'].includes(req.query.status) ? req.query.status : 'pending_review';
   const eventId = req.query.event ? Number(req.query.event) : null;
-  const rows = db.prepare(`SELECT s.*, e.name event, t.name team, a.name alliance, u.display_name uploader, u.username
+  const rows = db.prepare(`SELECT s.*, e.name event, e.is_test, t.name team, a.name alliance, u.display_name uploader, u.username
     FROM submissions s JOIN events e ON e.id = s.event_id LEFT JOIN teams t ON t.id = s.team_id LEFT JOIN alliances a ON a.id = s.alliance_id JOIN users u ON u.id = s.user_id
-    WHERE s.status = ? ${eventId ? 'AND s.event_id = ?' : ''} ORDER BY s.created_at ${status === 'pending_review' ? 'ASC' : 'DESC'} LIMIT 100`).all(...(eventId ? [status, eventId] : [status]));
+    WHERE s.status = ? ${isSuper(req) ? '' : 'AND e.is_test = 0'} ${eventId ? 'AND s.event_id = ?' : ''} ORDER BY s.created_at ${status === 'pending_review' ? 'ASC' : 'DESC'} LIMIT 100`).all(...(eventId ? [status, eventId] : [status]));
   const imgs = db.prepare('SELECT id, submission_id, width, height, forensic FROM submission_images').all();
   res.json(rows.map((s) => ({
     id: s.id, event: s.event, event_id: s.event_id, team: s.team, alliance: s.alliance, alliance_id: s.alliance_id, uploader: s.uploader, username: s.username,
     status: s.status, result: s.result, type_label: TYPE_LABELS[s.fight_type] || s.fight_type, enemies_killed: s.enemies_killed, is_focus: !!s.is_focus,
     points: s.points, points_override: s.points_override, fight: jsonParse(s.fight, {}), flags: jsonParse(s.flags, []), errors: jsonParse(s.errors, []),
-    comment: s.comment, review_note: s.review_note, created_at: s.created_at, ip: s.ip,
+    comment: s.comment, review_note: s.review_note, created_at: s.created_at, ip: s.ip, is_test: !!s.is_test,
     images: imgs.filter((i) => i.submission_id === s.id).map((i) => ({ id: i.id, width: i.width, height: i.height, forensic: jsonParse(i.forensic, {}) })),
   })));
 });

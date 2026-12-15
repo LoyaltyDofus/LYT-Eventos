@@ -20,7 +20,7 @@ r.get('/register-options', (req, res) => {
   res.json({
     open: db.prepare("SELECT value FROM settings WHERE key='registration_open'").get().value === '1',
     guilds: db.prepare('SELECT id, name FROM guilds WHERE active = 1 ORDER BY name').all(),
-    teams: db.prepare('SELECT id, name, color FROM teams WHERE active = 1 ORDER BY name').all(),
+    teams: db.prepare('SELECT id, name, color FROM teams WHERE active = 1 AND is_test = 0 ORDER BY name').all(),
     ranks: ['Líder', 'Mano derecha', 'Tesorero', 'Protector', 'Reclutador', 'Veterano', 'Miembro', 'A prueba', 'Otro'],
   });
 });
@@ -44,7 +44,7 @@ r.post('/register', regLimiter, wrap(async (req, res) => {
   if (chars.length > 8) throw new HttpError(400, 'Máximo 8 personajes');
   for (const c of chars) if (!NAME_RE.test(c)) throw new HttpError(400, `Nombre de personaje inválido: ${c}`);
   if (!db.prepare('SELECT 1 FROM guilds WHERE id = ? AND active = 1').get(guildId)) throw new HttpError(400, 'Gremio inválido');
-  if (!db.prepare('SELECT 1 FROM teams WHERE id = ? AND active = 1').get(teamId)) throw new HttpError(400, 'Equipo inválido');
+  if (!db.prepare('SELECT 1 FROM teams WHERE id = ? AND active = 1 AND is_test = 0').get(teamId)) throw new HttpError(400, 'Equipo inválido');
   if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(username)) throw new HttpError(409, 'Ese usuario ya existe');
   for (const c of chars) if (db.prepare('SELECT 1 FROM characters WHERE norm = ?').get(normName(c))) throw new HttpError(409, `El personaje ${c} ya está registrado por otra persona`);
   const hash = sec.hashPassword(pw);

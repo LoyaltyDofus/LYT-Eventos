@@ -25,10 +25,13 @@ function eventIsOpen(ev) {
   return ev.published && t >= ev.start_at && t <= ev.end_at + 12 * 3600e3; // 12 h de gracia para subir
 }
 
-async function processSubmission(req, eventId, files, allianceId, comment) {
-  const user = req.user;
+async function processSubmission(req, eventId, files, allianceId, comment, opts = {}) {
   const ev = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId);
   if (!ev || !ev.published) throw new HttpError(404, 'Evento no encontrado');
+  // Modo de pruebas: solo el superadmin, que puede jugar como cualquier equipo de prueba
+  if (ev.is_test && req.user.role !== 'superadmin') throw new HttpError(404, 'Evento no encontrado');
+  const user = ev.is_test && opts.teamId ? { ...req.user, team_id: opts.teamId } : req.user;
+  const T = ev.is_test ? 1 : 0; // los duplicados se buscan solo dentro del mismo "mundo" (pruebas o real)
   if (ev.kind !== 'pvp_puntos') throw new HttpError(400, 'Este evento no recibe capturas de combates');
   if (!eventIsOpen(ev)) throw new HttpError(400, 'El evento no está activo: no se aceptan capturas');
   if (!user.team_id) throw new HttpError(400, 'No tienes equipo asignado. Pide a un admin que te asigne uno.');
@@ -57,13 +60,13 @@ async function processSubmission(req, eventId, files, allianceId, comment) {
       if (!fo.format || fo.hard.some((m) => /no es una imagen|dañada/.test(m))) continue;
       // Duplicados exactos (archivo o píxeles), dentro del envío y contra lo ya subido (no rechazado)
       if (images.some((im) => im.fo.pixelHash === fo.pixelHash)) hard.push(tag + 'Subiste la misma imagen dos veces');
-      const dup = db.prepare(`SELECT si.submission_id FROM submission_images si JOIN submissions s ON s.id = si.submission_id
-        WHERE (si.sha256 = ? OR si.pixel_hash = ?) AND s.status != 'rejected' LIMIT 1`).get(fo.sha256, fo.pixelHash);
+      const dup = db.prepare(`SELECT si.submission_id FROM submission_images si JOIN submissions s ON s.id = si.submission_id JOIN events e ON e.id = s.event_id
+        WHERE (si.sha256 = ? OR si.pixel_hash = ?) AND s.status != 'rejected' AND e.is_test = ? LIMIT 1`).get(fo.sha256, fo.pixelHash, T);
       if (dup) hard.push(`${tag}Esta imagen ya fue subida antes (envío #${dup.submission_id})`);
       else {
         // Casi duplicados: misma captura re-guardada, redimensionada o editada
-        const cands = db.prepare(`SELECT si.submission_id, si.signature FROM submission_images si JOIN submissions s ON s.id = si.submission_id
-          WHERE s.status != 'rejected' AND si.aspect BETWEEN ? AND ?`).all(fo.aspect - 0.04, fo.aspect + 0.04);
+        const cands = db.prepare(`SELECT si.submission_id, si.signature FROM submission_images si JOIN submissions s ON s.id = si.submission_id JOIN events e ON e.id = s.event_id
+          WHERE s.status != 'rejected' AND e.is_test = ? AND si.aspect BETWEEN ? AND ?`).all(T, fo.aspect - 0.04, fo.aspect + 0.04);
         let best = null;
         for (const c of cands) { const d = signatureDistance(fo.signature, c.signature); if (!best || d < best.d) best = { d, id: c.submission_id }; }
         if (best && best.d < 4.5) hard.push(`${tag}Es casi idéntica a una captura ya subida (envío #${best.id}); posible re-guardado o edición`);
@@ -84,7 +87,7 @@ async function processSubmission(req, eventId, files, allianceId, comment) {
       hard.push(...fight.errors);
       soft.push(...fight.flags);
       // Mismo combate subido antes (por otra persona del equipo, o recortado distinto)
-      const sameFight = db.prepare(`SELECT id, user_id FROM submissions WHERE fingerprint = ? AND status != 'rejected' LIMIT 1`).get(fight.fingerprint);
+      const sameFight = db.prepare(`SELECT id, user_id FROM submissions WHERE fingerprint = ? AND status != 'rejected' AND event_id IN (SELECT id FROM events WHERE is_test = ?) LIMIT 1`).get(fight.fingerprint, T);
       if (sameFight) hard.push(`Este combate ya fue registrado (envío #${sameFight.id})`);
       else if (fight.duration) {
         // misma duración/turnos y mayoría de participantes iguales => probable mismo combate con lectura distinta
@@ -98,7 +101,9 @@ async function processSubmission(req, eventId, files, allianceId, comment) {
         }
       }
       // Personajes registrados
-      const myChars = db.prepare("SELECT name FROM characters WHERE user_id = ? AND status = 'approved'").all(user.id).map((c) => c.name);
+      let myChars = db.prepare("SELECT name FROM characters WHERE user_id = ? AND status = 'approved'").all(user.id).map((c) => c.name);
+      // Pruebas: el superadmin puede "ser" el personaje que tomó la captura
+      if (ev.is_test && opts.assumeOwner && fight.selfName) myChars = [...myChars, fight.selfName];
       const allyMine = fight.allies.filter((a) => myChars.some((c) => sameName(c, a.name)));
       if (!myChars.length) soft.push('No tienes personajes aprobados en tu perfil');
       else if (fight.selfName && !myChars.some((c) => sameName(c, fight.selfName))) {
@@ -112,7 +117,7 @@ async function processSubmission(req, eventId, files, allianceId, comment) {
         const c = allChars.find((x) => sameName(x.name, a.name));
         if (c) { a.user_id = c.uid; a.norm = c.norm; if (c.team_id && c.team_id !== user.team_id) otherTeam.push(a.name); }
       }
-      if (otherTeam.length) soft.push('Aliados registrados en otro equipo: ' + otherTeam.join(', '));
+      if (otherTeam.length && !(ev.is_test && opts.assumeOwner)) soft.push('Aliados registrados en otro equipo: ' + otherTeam.join(', '));
       if (!alliance && fight.type !== 'defensa_prisma' && fight.type !== 'defensa_recaudador') soft.push('No se indicó la alianza enemiga');
     } else hard.push('Ninguna captura pudo analizarse');
 

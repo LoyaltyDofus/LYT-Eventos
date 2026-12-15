@@ -140,12 +140,13 @@ async function analyzeScreenshot(buffer) {
 
   // --- Encabezado
   const top = words.filter((w) => w.y < raw.H * 0.4);
-  let result = null;
+  let result = null, resultBox = null;
   for (const w of top) {
     const t = norm(w.text);
-    if (/^victori/.test(t)) result = 'victoria';
-    else if (/^derrot/.test(t)) result = 'derrota';
+    if (/^victori/.test(t)) { result = 'victoria'; resultBox = w; }
+    else if (/^derrot/.test(t)) { result = 'derrota'; resultBox = w; }
   }
+  const durWord = words.find((w) => /\d{2}:\d{2}:\d{2}/.test(w.text));
   const titleOk = top.some((w) => /resultado/i.test(w.text)) || top.some((w) => /combate/i.test(w.text));
   const fullText = words.map((w) => w.text).join(' ');
   const dur = fullText.match(/(\d{2}:\d{2}:\d{2})/);
@@ -253,6 +254,8 @@ async function analyzeScreenshot(buffer) {
     const icon = detectGreenIcon(raw, r.nameRight + 1, r.cy - r.textH * 1.2, Math.min(nivX - raw.W * 0.03, r.nameRight + r.textH * 4.5), r.cy + r.textH * 1.2);
     r.self = icon.kind === 'arrow';
     r.icon = icon.kind;
+    r.iconX = icon.minX;
+    r.skull = [Math.max(0, sx0), r.cy - pitch * 0.3, Math.max(2, sx1), r.cy + pitch * 0.3];
   }
 
   // --- Secciones
@@ -270,8 +273,15 @@ async function analyzeScreenshot(buffer) {
       const nextB = bands.find((b) => b.y0 > r.cy);
       r.section = nextB && nextB.type === 'losers' ? 'winners' : null;
     }
-    delete r.nameLeft; delete r.nameRight;
   }
+  const geom = {
+    pitch, nivX,
+    bands: bands.map((b) => ({ y0: b.y0, y1: b.y1, type: b.type })),
+    result: resultBox ? { x: resultBox.x, y: resultBox.y, w: resultBox.w, h: resultBox.h } : null,
+    duration: durWord ? { x: durWord.x, y: durWord.y, w: durWord.w, h: durWord.h } : null,
+    rows: rows.map((r) => ({ name: r.name, cy: r.cy, h: r.textH, nameLeft: r.nameLeft, nameRight: r.nameRight, skull: r.skull, dead: r.dead, self: r.self, icon: r.icon, iconX: r.iconX, section: r.section, kind: r.kind })),
+  };
+  for (const r of rows) { delete r.nameLeft; delete r.nameRight; delete r.skull; delete r.iconX; }
 
   return {
     ok: !!result,
@@ -283,6 +293,7 @@ async function analyzeScreenshot(buffer) {
     bands: bands.map((b) => ({ type: b.type })),
     rows: rows.map((r) => ({ name: r.name, kind: r.kind, level: r.level, section: r.section, dead: r.dead, self: r.self, conf: r.conf })),
     warnings,
+    geom,
   };
 }
 

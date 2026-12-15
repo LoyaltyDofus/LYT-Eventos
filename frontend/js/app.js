@@ -74,7 +74,7 @@ function layout(content, active) {
         el('div', { class: 'who' },
           isAdmin() ? el('a', { class: 'btn dark sm', href: '#/admin' }, icon('shield'), 'Admin') : null,
           el('a', { href: '#/perfil', class: 'row', style: { color: 'inherit', textDecoration: 'none' } },
-            el('span', { class: 'small' }, me.display_name), el('span', { class: 'avatar' }, (me.display_name || '?').slice(0, 1).toUpperCase())))),
+            el('span', { class: 'small' }, me.display_name)))),
       el('main', { class: 'container' }, el('div', { class: 'page' }, content)),
       el('footer', { class: 'foot' }, 'Alianza Loyalty · Dofus Touch es una marca de Ankama')),
     el('nav', { class: 'tabbar' }, NAV.map((n) => navBtn(n, active))));

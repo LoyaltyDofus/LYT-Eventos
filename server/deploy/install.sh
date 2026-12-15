@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Instalador de la API de LYT Eventos para Ubuntu. Ejecútalo desde la carpeta server/ del repo,
+# pasando la URL de tu GitHub Pages (solo el origen, sin /nombre-del-repo):
+#   cd /home/hyrule/hyrule/webpages/LYT_Eventos/server && sudo bash deploy/install.sh https://TU-USUARIO.github.io
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

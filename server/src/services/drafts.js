@@ -63,9 +63,10 @@ function publicView(d, user) {
   const s = d.stateObj;
   const step = d.status === 'running' ? d.seq[s.step] : null;
   const p = pools(d);
-  const myTeam = user && user.team_id === d.team_a ? 'A' : user && user.team_id === d.team_b ? 'B' : null;
+  const myTeam = user && d.is_test && user.role === 'superadmin' ? (step ? step.team : 'A')
+    : user && user.team_id === d.team_a ? 'A' : user && user.team_id === d.team_b ? 'B' : null;
   return {
-    id: d.id, code: d.code, status: d.status, practice: !!d.practice, seconds: d.seconds, exclusive_picks: !!d.exclusive_picks,
+    id: d.id, code: d.code, status: d.status, practice: !!d.practice, is_test: !!d.is_test, seconds: d.seconds, exclusive_picks: !!d.exclusive_picks,
     event: d.event_name, match_id: d.match_id,
     teams: { A: { id: d.team_a, name: d.team_a_name, color: d.team_a_color }, B: { id: d.team_b, name: d.team_b_name, color: d.team_b_color } },
     seq: d.seq, step: s.step || 0, deadline: s.deadline || null, now: Date.now(), ready: s.ready || { A: false, B: false },
@@ -88,21 +89,22 @@ function broadcast(d) {
   }
 }
 
-function createDraft(req, { eventId, matchId, teamA, teamB, practice, preset, seconds, exclusive, randomSides }) {
+function createDraft(req, { eventId, matchId, teamA, teamB, practice, preset, seconds, exclusive, randomSides, isTest }) {
   if (teamA === teamB) throw new HttpError(400, 'Elige dos equipos distintos');
   for (const t of [teamA, teamB]) if (!db.prepare('SELECT 1 FROM teams WHERE id = ? AND active = 1').get(t)) throw new HttpError(400, 'Equipo inválido');
   parsePreset(preset);
   if (randomSides && crypto.randomInt(2) === 1) [teamA, teamB] = [teamB, teamA];
   const code = crypto.randomBytes(6).toString('base64url');
   const state = { ready: { A: false, B: false }, step: 0, deadline: null, actions: [] };
-  const r = db.prepare(`INSERT INTO drafts(code,event_id,match_id,team_a,team_b,practice,preset,seconds,exclusive_picks,state,status,created_by,created_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?, 'waiting', ?, ?)`).run(code, eventId || null, matchId || null, teamA, teamB, practice ? 1 : 0, preset,
-    seconds, exclusive ? 1 : 0, JSON.stringify(state), req.user.id, Date.now());
+  const r = db.prepare(`INSERT INTO drafts(code,event_id,match_id,team_a,team_b,practice,preset,seconds,exclusive_picks,state,status,created_by,created_at,is_test)
+    VALUES (?,?,?,?,?,?,?,?,?,?, 'waiting', ?, ?, ?)`).run(code, eventId || null, matchId || null, teamA, teamB, practice ? 1 : 0, preset,
+    seconds, exclusive ? 1 : 0, JSON.stringify(state), req.user.id, Date.now(), isTest ? 1 : 0);
   audit(req, 'draft.create', `draft:${r.lastInsertRowid}`, { teamA, teamB, eventId, matchId, practice });
   return r.lastInsertRowid;
 }
 
 function sideOf(d, user) {
+  if (d.is_test && user.role === 'superadmin') return d.status === 'running' ? d.seq[d.stateObj.step].team : 'A';
   if (user.team_id === d.team_a) return 'A';
   if (user.team_id === d.team_b) return 'B';
   return null;
@@ -114,6 +116,7 @@ function setReady(req, id) {
   const side = sideOf(d, req.user);
   if (!side) throw new HttpError(403, 'No perteneces a ninguno de los equipos de este draft');
   d.stateObj.ready[side] = true;
+  if (d.is_test && req.user.role === 'superadmin') d.stateObj.ready = { A: true, B: true };
   if (d.stateObj.ready.A && d.stateObj.ready.B) startRunning(d);
   save(d); broadcast(d);
   audit(req, 'draft.ready', `draft:${d.id}`, { side });

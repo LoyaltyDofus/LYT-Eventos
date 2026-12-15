@@ -28,7 +28,7 @@ export function eventCard(e) {
   return el('a', { href: `#/eventos/${e.id}`, class: 'tile eventcard' },
     el('div', { class: 'ec-top', style: { backgroundImage: `url("${asset(e.banner) || 'img/dofus-touch-2026.jpg'}")` } }),
     el('div', { class: 'ec-body' },
-      el('div', { class: 'row' }, chip(...PHASE[e.phase]), el('span', { class: 'small muted' }, KIND[e.kind])),
+      el('div', { class: 'row' }, chip(...PHASE[e.phase]), e.is_test ? chip('PRUEBA', 'warn') : null, el('span', { class: 'small muted' }, KIND[e.kind])),
       el('h3', {}, e.name),
       el('div', { class: 'small muted' }, fmtDay(e.start_at), ' al ', fmtDay(e.end_at)),
       e.phase === 'current' ? el('div', { class: 'small', style: { marginTop: '6px' } }, 'Termina en ', countdown(e.end_at))
@@ -44,7 +44,8 @@ export async function homeView() {
   const live = h && h.phase === 'current';
 
   const hero = el('section', { class: 'hero' },
-    el('img', { class: 'banner', src: asset(d.banner), alt: '' }),
+    el('img', { class: 'hero-bg', src: 'img/bg-1920.jpg', srcset: 'img/bg-1920.jpg 1920w, img/bg-3840.jpg 3840w', sizes: '100vw', alt: '' }),
+    el('img', { class: 'hero-art', src: asset(d.banner), alt: '' }),
     el('div', { class: 'overlay' },
       el('div', { class: 'meta' }, `Hola, ${first}`),
       el('h1', {}, h ? h.name : 'Sin eventos por ahora'),

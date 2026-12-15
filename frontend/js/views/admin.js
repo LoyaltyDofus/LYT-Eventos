@@ -1,6 +1,7 @@
 import { state, el, api, windowBox, tabs, toast, chip, statusChip, fmtDate, mount, modal, formToObject, toLocalInput, fromLocalInput, teamTag, ROLE, KIND, itemIcon, authImg, download, asset } from '../core.js';
 import { fightSummary } from './submit.js';
 import { matchBox } from './events.js';
+import { pruebasTab } from './testlab.js';
 
 const TYPES = { agresion: 'Agresión / PvP', defensa_prisma: 'Defensa de prisma', defensa_recaudador: 'Defensa de recaudador', ataque_prisma: 'Ataque a prisma', ataque_recaudador: 'Ataque a recaudador' };
 const SCORING_LABELS = {
@@ -30,6 +31,7 @@ export async function adminView(tab) {
     T('anuncios', 'Anuncios', anunciosTab),
     T('sitio', 'Sitio', sitioTab),
     T('historial', 'Historial', historialTab),
+    ...(state.me.role === 'superadmin' ? [T('pruebas', '🧪 Pruebas', pruebasTab)] : []),
   ], tab || 'resumen'));
 }
 
@@ -127,7 +129,7 @@ async function capturasTab({ alliances }) {
         s.status !== 'pending_review' ? el('button', { class: 'btn dark', type: 'button', onclick: () => review('pending_review') }, 'Devolver a revisión') : null));
     const review = async (st) => { await act(() => api('POST', `/admin/submissions/${s.id}`, { ...formToObject(f), status: st }), 'Guardado'); load(); };
     return el('div', { class: 'tile stack' },
-      el('div', { class: 'row between' }, el('b', {}, `#${s.id} · ${s.event}`), el('span', { class: 'small muted' }, s.uploader, ' (@', s.username, ') · ', s.team || 'sin equipo', ' · ', fmtDate(s.created_at), ' · IP ', s.ip || '—')),
+      el('div', { class: 'row between' }, el('b', {}, `#${s.id} · ${s.event} `, s.is_test ? chip('PRUEBA', 'warn') : null), el('span', { class: 'small muted' }, s.uploader, ' (@', s.username, ') · ', s.team || 'sin equipo', ' · ', fmtDate(s.created_at), ' · IP ', s.ip || '—')),
       s.comment ? el('div', { class: 'small' }, '💬 ', s.comment) : null,
       el('div', { class: 'grid g2' },
         el('div', { class: 'stack' }, s.images.map((im) => el('div', {},

@@ -156,6 +156,12 @@ CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit_log BEGIN SE
 CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit_log BEGIN SELECT RAISE(ABORT, 'audit_log es inmutable'); END;
 `);
 
+// Migraciones: modo de pruebas (solo superadmin)
+const addCol = (t, c, def) => { if (!db.prepare(`PRAGMA table_info(${t})`).all().some((x) => x.name === c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`); };
+addCol('events', 'is_test', 'INTEGER NOT NULL DEFAULT 0');
+addCol('teams', 'is_test', 'INTEGER NOT NULL DEFAULT 0');
+addCol('drafts', 'is_test', 'INTEGER NOT NULL DEFAULT 0');
+
 // Datos iniciales
 const now = Date.now();
 const setDefault = db.prepare('INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)');

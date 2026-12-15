@@ -61,9 +61,10 @@ export async function eventDetailView(id) {
   const e = d.event;
   const live = e.phase === 'current';
   const header = el('section', { class: 'hero' },
-    el('img', { class: 'banner', src: asset(e.banner) || 'img/dofus-touch-2026.jpg', alt: '' }),
+    el('img', { class: 'hero-bg', src: 'img/bg-1920.jpg', srcset: 'img/bg-1920.jpg 1920w, img/bg-3840.jpg 3840w', sizes: '100vw', alt: '' }),
+    el('img', { class: 'hero-art', src: asset(e.banner) || 'img/dofus-touch-2026.jpg', alt: '' }),
     el('div', { class: 'overlay' },
-      el('div', { class: 'row' }, chip(PHASE[e.phase][0], PHASE[e.phase][1] + (live ? ' live' : '')), el('span', { class: 'meta' }, KIND[e.kind])),
+      el('div', { class: 'row' }, chip(PHASE[e.phase][0], PHASE[e.phase][1] + (live ? ' live' : '')), e.is_test ? chip('PRUEBA: solo superadmins', 'warn') : null, el('span', { class: 'meta' }, KIND[e.kind])),
       el('h1', {}, e.name),
       el('div', { class: 'meta' }, fmtDate(e.start_at), ' al ', fmtDate(e.end_at)),
       e.phase !== 'past' ? el('div', {}, el('div', { class: 'small muted', style: { marginBottom: '6px' } }, live ? 'Termina en' : 'Empieza en'), bigClock(live ? e.end_at : e.start_at)) : null,
