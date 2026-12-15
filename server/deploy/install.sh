@@ -56,15 +56,12 @@ echo "==> nginx"
 cp "$APP_DIR/deploy/lyt-proxy.conf" /etc/nginx/lyt-proxy.conf
 cp "$APP_DIR/deploy/nginx-lyt-eventos.conf" /etc/nginx/sites-available/lyt-eventos
 ln -sf /etc/nginx/sites-available/lyt-eventos /etc/nginx/sites-enabled/lyt-eventos
-if [[ -L /etc/nginx/sites-enabled/default ]]; then rm -f /etc/nginx/sites-enabled/default; fi
 nginx -t
 systemctl reload nginx
 
-echo "==> Firewall (SSH + HTTP/HTTPS)"
-ufw allow OpenSSH >/dev/null
-ufw allow 'Nginx Full' >/dev/null
-ufw --force enable >/dev/null
-ufw status | head -8
+echo "==> Firewall"
+# No se activa ni se cambia el firewall: solo se agrega la regla si ufw YA estaba activo.
+if ufw status 2>/dev/null | grep -q "Status: active"; then ufw allow 'Nginx Full' >/dev/null && echo "    ufw activo: se permitió Nginx Full"; else echo "    ufw inactivo: no se toca"; fi
 
 echo "==> Respaldo diario de la base de datos (03:30)"
 CRON_LINE="30 3 * * * cd '$APP_DIR' && /usr/bin/node src/scripts/backup.js >> '$APP_DIR/data/backup.log' 2>&1"
@@ -72,6 +69,6 @@ CRON_LINE="30 3 * * * cd '$APP_DIR' && /usr/bin/node src/scripts/backup.js >> '$
 
 echo
 echo "✔ API instalada. Prueba en la red local:  curl http://$(hostname -I | awk '{print $1}')/api/health"
-echo "  Siguiente: publicar la API por HTTPS (Cloudflare Tunnel o Tailscale Funnel, ver README)"
+echo "  Siguiente: publicar la API por HTTPS, p. ej.:  sudo tailscale funnel --bg --https=8443 3080"
 echo "  y crear tu superadmin:"
 echo "    cd '$APP_DIR' && sudo -u $APP_USER npm run create-admin -- benja \"Benja\""
