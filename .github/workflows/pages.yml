@@ -1,0 +1,58 @@
+# Publica la carpeta frontend/ en GitHub Pages en cada push a main.
+name: Publicar frontend en GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths: ['frontend/**', '.github/workflows/pages.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Preparar sitio con la URL de la API
+        env:
+          API_URL: ${{ vars.LYT_API_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${API_URL}" ]; then
+            echo "::error::Falta la variable LYT_API_URL (Settings → Secrets and variables → Actions → Variables)"; exit 1
+          fi
+          case "$API_URL" in https://*) ;; *) echo "::error::LYT_API_URL debe empezar con https:// (GitHub Pages es HTTPS)"; exit 1;; esac
+          API_URL="${API_URL%/}"
+          ORIGIN=$(python3 -c "import sys,urllib.parse as u;p=u.urlparse(sys.argv[1]);print(f'{p.scheme}://{p.netloc}')" "$API_URL")
+          VER="${GITHUB_SHA::8}"
+          mkdir -p _site && cp -r frontend/. _site/
+          printf 'window.LYT_CONFIG = { API_URL: %s };\n' "$(python3 -c 'import json,sys;print(json.dumps(sys.argv[1]))' "$API_URL")" > _site/config.js
+          sed -i "s#__API_ORIGIN__#${ORIGIN}#g" _site/index.html
+          sed -i -E "s#(href=\"css/app\.css)\"#\1?v=${VER}\"#; s#(src=\"config\.js)\"#\1?v=${VER}\"#; s#(src=\"js/app\.js)\"#\1?v=${VER}\"#" _site/index.html
+          find _site/js -name '*.js' -exec sed -i -E "s#(from '\.{1,2}/[^']+\.js)'#\1?v=${VER}'#g" {} +
+          grep -q "__API_ORIGIN__" _site/index.html && { echo "::error::No se reemplazó la CSP"; exit 1; } || true
+          echo "API: $API_URL  (origen CSP: $ORIGIN)  versión: $VER"
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
