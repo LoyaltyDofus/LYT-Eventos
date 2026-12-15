@@ -1,5 +1,5 @@
 import { state, el, api, windowBox, toast, chip, formToObject, mount, ROLE, icon, setToken, isAdmin } from '../core.js';
-import { loadMe, render } from '../app.js';
+import { loadMe, render, startTour } from '../app.js';
 
 export async function profileView() {
   await loadMe();
@@ -61,6 +61,7 @@ export async function profileView() {
         el('button', { class: 'btn red sm', onclick: async () => { if (!confirm(`¿Quitar ${c.name}?`)) return; try { await api('DELETE', `/auth/me/characters/${c.id}`); render(); } catch (e) { toast(e.message, true); } } }, 'Quitar')))),
       charForm)),
     windowBox('Verificación en 2 pasos', twofa, { ico: 'shield' }),
-    windowBox('Cambiar contraseña', pwForm, { ico: 'key' })),
+    windowBox('Cambiar contraseña', pwForm, { ico: 'key' }),
+    windowBox('Ayuda', el('div', { class: 'stack' }, el('p', { class: 'small muted' }, '¿Olvidaste dónde está cada cosa?'), el('button', { class: 'btn ghost', onclick: () => { location.hash = '#/'; setTimeout(startTour, 600); } }, icon('info'), 'Ver el tour otra vez')), { ico: 'info' })),
     isAdmin() ? el('button', { class: 'btn ghost', onclick: async () => { try { await api('POST', '/auth/logout'); } catch (e) { /* */ } setToken(null); state.me = null; location.hash = '#/login'; } }, icon('logout'), 'Salir') : null];
 }

@@ -38,6 +38,7 @@ app.use('/api', (req, res, next) => { res.set('Cache-Control', 'no-store'); next
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/admin/test', require('./routes/test'));
 app.use('/api/admin', require('./routes/admin'));
+app.use('/api', require('./routes/modules').router);
 app.use('/api', require('./routes/member'));
 app.use((req, res) => res.status(404).json({ error: 'No encontrado' }));
 

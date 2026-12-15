@@ -1,14 +1,56 @@
-import { state, el, api, windowBox, tabs, fmtDate, fmtDay, countdown, PHASE, KIND, chip, teamTag, itemIcon, asset, icon, bigClock } from '../core.js';
-import { board as standingsTable, eventCard } from './home.js';
+import { state, el, api, windowBox, tabs, fmtDate, fmtDay, countdown, PHASE, KIND, chip, teamTag, itemIcon, asset, icon, bigClock, mount } from '../core.js';
+import { eventCard } from './home.js';
 
 export async function eventsView() {
   const d = await api('GET', '/events');
+  const all = [...d.current, ...d.upcoming, ...d.past];
   const list = (arr, empty) => (arr.length ? el('div', { class: 'grid g3' }, arr.map(eventCard)) : el('div', { class: 'empty' }, icon('calendar'), empty));
-  return [el('div', { class: 'pagehead' }, el('h1', {}, 'Eventos'), el('p', {}, 'Guerras por puntos y torneos de la alianza.')), tabs([
-    { key: 'current', label: `Actual (${d.current.length})`, render: () => list(d.current, 'No hay eventos en curso.') },
-    { key: 'upcoming', label: `Próximos (${d.upcoming.length})`, render: () => list(d.upcoming, 'No hay eventos programados.') },
-    { key: 'past', label: `Pasados (${d.past.length})`, render: () => list(d.past, 'Aún no hay eventos pasados.') },
-  ], d.current.length ? 'current' : 'upcoming')];
+  let mode = (() => { try { return localStorage.getItem('lyt_events_view') || 'list'; } catch (e) { return 'list'; } })();
+  const body = el('div');
+  const toggle = el('div', { class: 'seg mini' });
+  const draw = () => {
+    toggle.replaceChildren(
+      el('button', { class: mode === 'list' ? 'on' : '', onclick: () => { mode = 'list'; save(); draw(); } }, icon('list'), 'Lista'),
+      el('button', { class: mode === 'cal' ? 'on' : '', onclick: () => { mode = 'cal'; save(); draw(); } }, icon('calendar'), 'Calendario'));
+    mount(body, mode === 'cal' ? calendar(all) : tabs([
+      { key: 'current', label: `Ahora (${d.current.length})`, render: () => list(d.current, 'No hay eventos en curso.') },
+      { key: 'upcoming', label: `Próximos (${d.upcoming.length})`, render: () => list(d.upcoming, 'No hay eventos programados.') },
+      { key: 'past', label: `Pasados (${d.past.length})`, render: () => list(d.past, 'Aún no hay eventos pasados.') },
+    ], d.current.length ? 'current' : 'upcoming'));
+  };
+  const save = () => { try { localStorage.setItem('lyt_events_view', mode); } catch (e) { /* */ } };
+  draw();
+  return [el('div', { class: 'pagehead row between' }, el('div', {}, el('h1', {}, 'Eventos'), el('p', {}, 'Guerras, torneos, retos, concursos y actividades de la alianza.')), toggle), body];
+}
+
+/** Calendario mensual con los eventos como barras */
+function calendar(events) {
+  let ref = new Date(); ref.setDate(1); ref.setHours(0, 0, 0, 0);
+  const box = el('section', { class: 'window cal' });
+  const DOW = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+  const COLORS = ['#e8b52a', '#a6d64b', '#4ea3ff', '#e8673f', '#c78bff', '#4fd1c5'];
+  const draw = () => {
+    const y = ref.getFullYear(), m = ref.getMonth();
+    const first = new Date(y, m, 1), days = new Date(y, m + 1, 0).getDate();
+    const offset = (first.getDay() + 6) % 7;
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const cells = [];
+    for (let i = 0; i < offset; i++) cells.push(el('div', { class: 'cday out' }));
+    for (let dd = 1; dd <= days; dd++) {
+      const d0 = new Date(y, m, dd).getTime(), d1 = d0 + 864e5;
+      const evs = events.filter((e) => e.start_at < d1 && e.end_at >= d0);
+      cells.push(el('div', { class: 'cday' + (d0 === today.getTime() ? ' today' : '') }, el('span', { class: 'n' }, dd),
+        evs.slice(0, 3).map((e) => el('a', { class: 'cev', href: `#/eventos/${e.id}`, title: e.name, style: { background: COLORS[e.id % COLORS.length] } }, e.name)),
+        evs.length > 3 ? el('span', { class: 'small muted' }, `+${evs.length - 3}`) : null));
+    }
+    mount(box, el('div', { class: 'wtitle' },
+      el('button', { class: 'btn ghost icon sm', 'aria-label': 'Mes anterior', onclick: () => { ref.setMonth(ref.getMonth() - 1); draw(); } }, icon('left')),
+      el('span', { style: { flex: 1, textAlign: 'center' } }, ((t) => t.charAt(0).toUpperCase() + t.slice(1))(first.toLocaleDateString('es-MX', { month: 'long', year: 'numeric' }))),
+      el('button', { class: 'btn ghost icon sm', 'aria-label': 'Mes siguiente', onclick: () => { ref.setMonth(ref.getMonth() + 1); draw(); } }, icon('right'))),
+    el('div', { class: 'wbody' }, el('div', { class: 'cgrid' }, DOW.map((x) => el('div', { class: 'cdow' }, x)), cells)));
+  };
+  draw();
+  return box;
 }
 
 export function scoringTable(s, focus) {
@@ -56,61 +98,4 @@ export function matchBox(m) {
       m.draft_id ? el('a', { href: `#/drafts/${m.draft_id}` }, 'Draft ▸') : null));
 }
 
-export async function eventDetailView(id) {
-  const d = await api('GET', `/events/${id}`);
-  const e = d.event;
-  const live = e.phase === 'current';
-  const header = el('section', { class: 'hero' },
-    el('img', { class: 'hero-bg', src: 'img/bg-1920.jpg', srcset: 'img/bg-1920.jpg 1920w, img/bg-3840.jpg 3840w', sizes: '100vw', alt: '' }),
-    el('img', { class: 'hero-art', src: asset(e.banner) || 'img/dofus-touch-2026.jpg', alt: '' }),
-    el('div', { class: 'overlay' },
-      el('div', { class: 'row' }, chip(PHASE[e.phase][0], PHASE[e.phase][1] + (live ? ' live' : '')), e.is_test ? chip('PRUEBA: solo superadmins', 'warn') : null, el('span', { class: 'meta' }, KIND[e.kind])),
-      el('h1', {}, e.name),
-      el('div', { class: 'meta' }, fmtDate(e.start_at), ' al ', fmtDate(e.end_at)),
-      e.phase !== 'past' ? el('div', {}, el('div', { class: 'small muted', style: { marginBottom: '6px' } }, live ? 'Termina en' : 'Empieza en'), bigClock(live ? e.end_at : e.start_at)) : null,
-      el('div', { class: 'row', style: { marginTop: '6px' } },
-        e.kind === 'pvp_puntos' && live ? el('a', { class: 'btn lg', href: `#/eventos/${e.id}/subir` }, icon('camera'), 'Subir combate') : null,
-        e.kind === 'torneo' ? el('a', { class: 'btn ghost', href: '#/drafts' }, icon('dice'), 'Drafts') : null)));
-
-  const info = () => el('div', { class: 'grid g2' },
-    el('section', { class: 'window' }, el('div', { class: 'wbody stack', style: { paddingTop: '20px' } }, el('h3', {}, 'De qué trata'), el('p', { class: 'pre' }, e.description || '—'),
-      el('h3', {}, 'Reglas'), el('div', { class: 'tile pre' }, e.rules || 'Sin reglas publicadas.'),
-      e.prizes ? [el('h3', {}, 'Premios'), el('div', { class: 'tile pre' }, e.prizes)] : null)),
-    el('section', { class: 'window' }, el('div', { class: 'wbody stack', style: { paddingTop: '20px' } },
-      e.kind === 'pvp_puntos' ? [el('h3', {}, 'Sistema de puntos'), scoringTable(d.scoring, d.focus),
-        el('h3', {}, 'Cómo entregar capturas'), el('ul', { class: 'small list-reasons' },
-          el('li', {}, 'Captura la ventana "Resultado del combate" completa: debe verse Victoria/Derrota, la duración y ambos bandos.'),
-          el('li', {}, 'Si no cabe, sube 2 o más capturas con scroll del mismo combate (máx. 4).'),
-          el('li', {}, 'Recortar está permitido. Editar, retocar o usar IA = rechazo automático y sanción.'),
-          el('li', {}, 'Cada combate solo puede subirse una vez (aunque lo suba otra persona).'),
-          el('li', {}, 'Debe aparecer tu personaje con la flecha verde (el que tomó la captura).'),
-          el('li', {}, e.auto_approve ? 'Las capturas válidas se aprueban automáticamente; las dudosas van a revisión.' : 'Todas las capturas son revisadas por un admin.'))] : null,
-      d.teams.length ? [el('h3', {}, 'Equipos participantes'), el('div', { class: 'row' }, d.teams.map((t) => el('a', { class: 'chip', href: `#/equipos/${t.id}` }, teamTag(t.name, t.color))))] : null)));
-
-  const items = [{ key: 'info', label: 'Información', render: info }];
-  if (e.kind === 'pvp_puntos') {
-    items.push({ key: 'tabla', label: 'Clasificación', render: () => windowBox('Clasificación de equipos', standingsTable(d.standings), { ico: 'trophy' }) });
-    items.push({ key: 'jug', label: 'Jugadores', render: () => windowBox('Mejores jugadores', d.ranking.length ? el('table', { class: 't' },
-      el('thead', {}, el('tr', {}, el('th', {}, '#'), el('th', {}, 'Jugador'), el('th', {}, 'Personajes'), el('th', { class: 'num' }, 'Combates'), el('th', { class: 'num' }, 'Puntos aportados'), el('th', { class: 'num' }, 'Capturas subidas'))),
-      el('tbody', {}, d.ranking.map((p, i) => el('tr', { class: p.user_id === state.me.id ? 'me' : '' }, el('td', {}, el('span', { class: `rank r${i + 1}` }, i + 1)), el('td', {}, p.name),
-        el('td', { class: 'small muted' }, p.characters.join(', ')), el('td', { class: 'num' }, p.fights), el('td', { class: 'num' }, el('b', { class: 'gold' }, p.points)), el('td', { class: 'num' }, p.uploads))))) : el('div', { class: 'empty' }, 'Sin datos aún.'), { ico: 'star' }) });
-    items.push({ key: 'comb', label: 'Combates', render: () => windowBox('Últimos combates aprobados', d.fights.length ? el('div', { class: 'tablewrap' }, el('table', { class: 't' },
-      el('thead', {}, el('tr', {}, el('th', {}, 'Fecha'), el('th', {}, 'Equipo'), el('th', {}, 'Resultado'), el('th', {}, 'Tipo'), el('th', {}, 'Alianza'), el('th', { class: 'num' }, 'Eliminados'), el('th', { class: 'num' }, 'Puntos'), el('th', {}, 'Subió'))),
-      el('tbody', {}, d.fights.map((f) => el('tr', {}, el('td', { class: 'small' }, fmtDate(f.created_at)), el('td', {}, teamTag(f.team, f.team_color)),
-        el('td', {}, f.result === 'victoria' ? chip('🏆 Victoria', 'ok') : chip('💀 Derrota', 'bad')), el('td', {}, f.type_label),
-        el('td', {}, f.alliance || '—', f.is_focus ? ' 🎯' : ''), el('td', { class: 'num' }, f.enemies_killed), el('td', { class: 'num' }, el('b', { class: 'gold' }, f.points)), el('td', { class: 'small' }, f.uploader)))))) : el('div', { class: 'empty' }, 'Aún no hay combates aprobados.'), { ico: 'sword' }) });
-    items.push({ key: 'ali', label: 'Alianzas enemigas', render: () => windowBox('Contra quién peleamos', d.allianceStats.length ? el('table', { class: 't' },
-      el('thead', {}, el('tr', {}, el('th', {}, 'Alianza'), el('th', { class: 'num' }, 'Combates'), el('th', { class: 'num' }, 'Victorias LYT'), el('th', { class: 'num' }, 'Eliminados'))),
-      el('tbody', {}, d.allianceStats.map((a) => el('tr', {}, el('td', {}, a.name, d.focus && d.focus.name === a.name ? ' 🎯' : ''), el('td', { class: 'num' }, a.fights), el('td', { class: 'num' }, a.wins), el('td', { class: 'num' }, a.kills))))) : el('div', { class: 'empty' }, 'Sin datos aún.'), { ico: 'target' }) });
-  }
-  if (e.kind === 'torneo' || d.matches.length) {
-    items.push({ key: 'grupos', label: 'Fase de grupos', render: () => (d.tournamentTable.length && d.matches.some((m) => m.stage === 'grupos') ? el('section', { class: 'window' }, el('div', { class: 'wbody', style: { paddingTop: '20px' } },
-      el('table', { class: 't' }, el('thead', {}, el('tr', {}, el('th', {}, '#'), el('th', {}, 'Equipo'), el('th', { class: 'num' }, 'PJ'), el('th', { class: 'num' }, 'G'), el('th', { class: 'num' }, 'P'), el('th', { class: 'num' }, 'Rondas +/-'))),
-        el('tbody', {}, d.tournamentTable.map((t, i) => el('tr', {}, el('td', {}, el('span', { class: `rank r${i + 1}` }, i + 1)), el('td', {}, teamTag(t.name, t.color)), el('td', { class: 'num' }, t.played), el('td', { class: 'num' }, t.wins), el('td', { class: 'num' }, t.losses), el('td', { class: 'num' }, `${t.rounds_for}-${t.rounds_against}`))))),
-      el('h3', { style: { marginTop: '14px' } }, 'Partidas'), el('div', { class: 'grid g3' }, d.matches.filter((m) => m.stage === 'grupos').map(matchBox)))) : el('div', { class: 'empty' }, 'Sin fase de grupos.')) });
-    items.push({ key: 'playoffs', label: 'Playoffs', render: () => windowBox('Playoffs', bracketView(d.matches), { ico: 'trophy' }) });
-  }
-  items.push({ key: 'restr', label: 'Restricciones', render: () => windowBox('Razas y mapas', restrictionsBox(d.restrictions), { ico: 'map' }) });
-
-  return [header, tabs(items, e.kind === 'pvp_puntos' && e.phase !== 'upcoming' ? 'tabla' : 'info')];
-}
+export { eventDetailView } from './event.js';

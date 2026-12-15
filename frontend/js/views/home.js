@@ -53,9 +53,12 @@ export async function homeView() {
       h ? el('div', {}, el('div', { class: 'small muted', style: { marginBottom: '6px' } }, live ? 'Termina en' : 'Empieza en'), bigClock(live ? h.end_at : h.start_at)) : null,
       myTeam >= 0 ? el('p', { style: { margin: '4px 0 0', fontWeight: 700 } }, 'Tu equipo va ', el('span', { class: 'gold' }, `${myTeam + 1}º lugar`), ` con ${h.standings[myTeam].points} puntos.`) : null,
       h ? el('div', { class: 'row', style: { marginTop: '6px' } },
-        live && h.kind === 'pvp_puntos' ? el('a', { class: 'btn lg', href: `#/eventos/${h.id}/subir` }, icon('camera'), 'Subir combate') : null,
+        live && (h.modules || []).includes('captures') ? el('a', { class: 'btn lg', href: `#/eventos/${h.id}/subir` }, icon('camera'), 'Subir combate') : null,
         el('a', { class: 'btn ghost', href: `#/eventos/${h.id}` }, 'Ver evento')) : null));
 
+  const todo = d.todo && d.todo.length ? el('section', { class: 'todo' }, el('h2', {}, 'Para ti'),
+    el('div', { class: 'todolist' }, d.todo.map((t, i) => el('a', { class: 'todoitem', href: t.link, style: { animationDelay: `${i * 70}ms` } },
+      el('span', { class: 'ico' }, icon(t.icon)), el('div', {}, el('b', {}, t.title), el('span', {}, t.sub)), icon('right'))))) : null;
   const actions = el('div', { class: 'actions-grid' },
     el('a', { class: 'action main', href: h && live ? `#/eventos/${h.id}/subir` : '#/subir' }, el('div', { class: 'ico' }, icon('camera')),
       el('div', {}, el('b', {}, 'Subir combate'), el('span', {}, 'Manda la captura de tu pelea y gana puntos para tu equipo.'))),
@@ -65,7 +68,7 @@ export async function homeView() {
       el('div', {}, el('b', {}, 'Mis envíos'), el('span', {}, 'Revisa si tus capturas fueron aprobadas.'))));
 
   const left = [
-    h && h.kind === 'pvp_puntos' ? windowBox('Clasificación', board(h.standings, { limit: 8 }), { ico: 'trophy', actions: el('a', { class: 'btn ghost sm', href: `#/eventos/${h.id}` }, 'Ver todo') }) : null,
+    h && h.standings && h.standings.length ? windowBox('Clasificación', board(h.standings, { limit: 8 }), { ico: 'trophy', actions: el('a', { class: 'btn ghost sm', href: `#/eventos/${h.id}` }, 'Ver todo') }) : null,
     windowBox('Anuncios', d.announcements.length ? el('div', { class: 'stack' }, d.announcements.map((a) => el('article', { class: 'tile' },
       el('div', { class: 'row between' }, el('h3', { style: { margin: 0 } }, a.pinned ? '📌 ' : '', a.title), el('span', { class: 'small muted' }, fmtDate(a.created_at))),
       el('p', { class: 'pre', style: { margin: '8px 0 4px' } }, a.body), el('div', { class: 'small muted' }, a.author || 'Admin')))) : el('div', { class: 'empty' }, icon('info'), 'No hay anuncios.'), { ico: 'flag' }),
@@ -76,5 +79,5 @@ export async function homeView() {
     d.upcoming.length ? windowBox('Próximos eventos', el('div', { class: 'stack' }, d.upcoming.map(eventCard)), { ico: 'calendar' }) : null,
     !me.team ? windowBox('Sin equipo', el('p', { class: 'muted' }, 'Todavía no tienes equipo. Pide a un administrador que te asigne uno para que tus combates sumen puntos.'), { ico: 'alert' }) : null,
   ];
-  return [hero, actions, el('div', { class: 'grid side' }, el('div', {}, left), el('div', {}, right))];
+  return [hero, todo, actions, el('div', { class: 'grid side' }, el('div', {}, left), el('div', {}, right))];
 }

@@ -1,4 +1,4 @@
-import { state, el, api, windowBox, toast, chip, fmtDate, mount, itemIcon, teamTag, isAdmin, formToObject, stream, icon } from '../core.js';
+import { state, el, api, windowBox, toast, chip, fmtDate, mount, itemIcon, teamTag, isAdmin, formToObject, stream, icon, modal } from '../core.js';
 import { onLeave } from '../app.js';
 
 const ACT = { ban: 'Ban', pick: 'Pick' };
@@ -29,7 +29,27 @@ export async function draftsView() {
         el('td', {}, teamTag(d.a, d.a_color), ' vs ', teamTag(d.b, d.b_color)), el('td', {}, d.practice ? 'Práctica' : el('b', { class: 'gold' }, d.event || 'Oficial')),
         el('td', {}, statusChip(d.status)), el('td', { class: 'small' }, fmtDate(d.created_at)),
         el('td', {}, el('a', { class: 'btn sm', href: `#/drafts/${d.code}` }, d.status === 'done' ? 'Ver' : 'Entrar'))))))) : el('div', { class: 'empty' }, icon('dice'), 'Aún no hay drafts.'), { ico: 'list' }),
-    windowBox('Practicar un draft', el('div', {}, el('p', { class: 'small muted' }, 'Crea un draft de práctica contra otro equipo y comparte el enlace. Los drafts oficiales los crean los admins desde cada partida del torneo.'), form), { ico: 'plus' }))];
+    el('div', {}, windowBox('Practicar un draft', el('div', {}, el('p', { class: 'small muted' }, 'Crea un draft de práctica contra otro equipo y comparte el enlace. Los drafts oficiales los crean los admins desde cada partida del torneo.'), form), { ico: 'plus' }),
+      windowBox('¿Falta un mapa de Koliseo?', el('div', { class: 'stack' },
+        el('p', { class: 'small muted' }, 'Si te tocó un mapa que no está en la lista, mándanos una captura y su nombre. Un admin lo revisa y se agrega para todos.'),
+        el('button', { class: 'btn ghost block', onclick: proposeMap }, icon('map'), 'Proponer un mapa')), { ico: 'map' })))];
+}
+
+function proposeMap() {
+  let file = null;
+  const preview = el('div', { class: 'thumbs' });
+  const input = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', class: 'hidden', onchange: () => { file = input.files[0]; preview.replaceChildren(el('div', { class: 'thumb' }, el('img', { src: URL.createObjectURL(file), alt: '' }))); } });
+  const name = el('input', { maxlength: 40, placeholder: 'Ej. Koliseo — Ruinas de Amakna' });
+  const notes = el('input', { maxlength: 200, placeholder: 'Opcional: en qué modo salió (1v1, 3v3)…' });
+  const btn = el('button', { class: 'btn gold block', onclick: async () => {
+    if (!file || name.value.trim().length < 2) return toast('Agrega la captura y el nombre', true);
+    const fd = new FormData(); fd.append('image', file, file.name); fd.append('name', name.value.trim()); if (notes.value) fd.append('notes', notes.value);
+    btn.disabled = true;
+    try { const r = await api('POST', '/maps/propose', fd, true); toast(r.message); m.close(); } catch (e) { toast(e.message, true); btn.disabled = false; }
+  } }, 'Enviar mapa');
+  const m = modal('Proponer un mapa de Koliseo', el('div', { class: 'stack' },
+    el('div', { class: 'drop', role: 'button', tabindex: '0', onclick: () => input.click() }, el('div', { class: 'big' }, icon('image')), el('b', {}, 'Captura del mapa'), el('span', { class: 'small muted' }, 'Ideal: la vista del mapa al iniciar el combate.')), input, preview,
+    el('div', {}, el('label', {}, 'Nombre'), name), el('div', {}, el('label', {}, 'Notas'), notes), btn));
 }
 
 export async function draftRoomView(id) {

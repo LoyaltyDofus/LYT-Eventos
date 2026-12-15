@@ -1,7 +1,9 @@
-import { state, el, api, windowBox, tabs, toast, chip, statusChip, fmtDate, mount, modal, formToObject, toLocalInput, fromLocalInput, teamTag, ROLE, KIND, itemIcon, authImg, download, asset } from '../core.js';
+import { state, el, api, windowBox, tabs, toast, chip, statusChip, fmtDate, mount, modal, formToObject, toLocalInput, fromLocalInput, teamTag, ROLE, KIND, itemIcon, authImg, download, asset, icon } from '../core.js';
 import { fightSummary } from './submit.js';
 import { matchBox } from './events.js';
 import { pruebasTab } from './testlab.js';
+import { eventWizard } from './manage.js';
+import { MODULE_INFO } from './event.js';
 
 const TYPES = { agresion: 'Agresión / PvP', defensa_prisma: 'Defensa de prisma', defensa_recaudador: 'Defensa de recaudador', ataque_prisma: 'Ataque a prisma', ataque_recaudador: 'Ataque a recaudador' };
 const SCORING_LABELS = {
@@ -23,11 +25,12 @@ export async function adminView(tab) {
     T('resumen', 'Resumen', resumenTab),
     T('solicitudes', `Solicitudes${ov.pending_users ? ` (${ov.pending_users})` : ''}`, solicitudesTab),
     T('capturas', `Capturas${ov.pending_reviews ? ` (${ov.pending_reviews})` : ''}`, capturasTab),
+    T('retos', `Retos${ov.pending_claims ? ` (${ov.pending_claims})` : ''}`, retosTab),
     T('usuarios', `Usuarios${ov.pending_characters ? ` · ${ov.pending_characters} pj` : ''}`, usuariosTab),
     T('eventos', 'Eventos', eventosTab),
     T('torneo', 'Torneo / Partidas', torneoTab),
     T('catalogos', 'Equipos · Gremios · Alianzas', catalogosTab),
-    T('clases', 'Clases y mapas', clasesTab),
+    T('clases', `Clases y mapas${ov.pending_maps ? ` (${ov.pending_maps})` : ''}`, clasesTab),
     T('anuncios', 'Anuncios', anunciosTab),
     T('sitio', 'Sitio', sitioTab),
     T('historial', 'Historial', historialTab),
@@ -39,6 +42,7 @@ async function resumenTab({ ov }) {
   const s = (n, t, href) => el('a', { class: 'tile stat', href, style: { color: 'inherit', textDecoration: 'none' } }, el('b', {}, n), t);
   return el('div', { class: 'stack' },
     el('div', { class: 'grid g3' }, s(ov.pending_users, 'Registros por aprobar', '#/admin/solicitudes'), s(ov.pending_reviews, 'Capturas por revisar', '#/admin/capturas'),
+      s(ov.pending_claims, 'Retos por revisar', '#/admin/retos'), s(ov.pending_maps, 'Mapas propuestos', '#/admin/clases'),
       s(ov.pending_characters, 'Personajes por aprobar', '#/admin/usuarios'), s(ov.users, 'Miembros activos', '#/admin/usuarios'),
       s(ov.submissions_today, 'Capturas en 24 h', '#/admin/capturas'), s(ov.rejected_today, 'Rechazadas en 24 h', '#/admin/capturas')),
     el('p', { class: 'small muted' }, 'Tu rol: ', ROLE[ov.me.role], '. Todo lo que hagas aquí queda en el Historial, firmado con una cadena de hashes que no se puede alterar.'));
@@ -193,21 +197,43 @@ function eventForm(ev, ctx, onSaved) {
   return f;
 }
 
-async function eventosTab(ctx) {
+async function eventosTab() {
   const evs = await api('GET', '/admin/events');
-  const editor = el('div');
-  const openEditor = (ev) => mount(editor, windowBox(ev ? `Editar · ${ev.name}` : 'Nuevo evento', el('div', { class: 'stack' },
-    eventForm(ev, ctx, refresh),
-    ev ? el('div', { class: 'row' },
-      el('button', { class: 'btn dark', onclick: () => act(() => api('POST', `/admin/events/${ev.id}/recalculate`), 'Puntos recalculados con las reglas actuales') }, 'Recalcular puntos'),
-      el('button', { class: 'btn dark', onclick: () => download(`/api/admin/events/${ev.id}/export.csv`, `evento-${ev.id}.csv`) }, 'Exportar CSV')) : null,
-    ev && ev.kind === 'pvp_puntos' ? adjustments(ev, ctx) : null)));
-  return el('div', { class: 'stack' },
-    el('div', { class: 'row between' }, el('h3', { style: { margin: 0 } }, 'Eventos'), el('button', { class: 'btn gold', onclick: () => openEditor(null) }, '+ Nuevo evento')),
-    el('table', { class: 't' }, el('thead', {}, el('tr', {}, el('th', {}, 'Evento'), el('th', {}, 'Tipo'), el('th', {}, 'Fechas'), el('th', {}, 'Estado'), el('th', {}, ''))),
-      el('tbody', {}, evs.map((e) => el('tr', {}, el('td', {}, el('a', { href: `#/eventos/${e.id}` }, e.name)), el('td', {}, KIND[e.kind]), el('td', { class: 'small' }, fmtDate(e.start_at), ' → ', fmtDate(e.end_at)),
-        el('td', {}, e.published ? chip('Publicado', 'ok') : chip('Oculto', 'warn')), el('td', {}, el('button', { class: 'btn dark sm', onclick: () => openEditor(e) }, 'Editar')))))),
-    editor);
+  const box = el('div');
+  const list = () => el('div', { class: 'stack' },
+    el('div', { class: 'row between' }, el('h3', { style: { margin: 0 } }, 'Eventos'), el('button', { class: 'btn gold', onclick: async () => mount(box, await eventWizard(null)) }, icon('plus'), 'Nuevo evento')),
+    evs.length ? evs.map((e) => el('div', { class: 'tile row between' },
+      el('div', { class: 'row' }, el('span', { class: 'evicon' }, icon(e.icon || 'trophy')),
+        el('div', {}, el('b', {}, e.name, ' '), e.is_test ? chip('PRUEBA', 'warn') : null, e.published ? null : chip('Oculto', 'warn'),
+          el('div', { class: 'small muted' }, fmtDate(e.start_at), ' → ', fmtDate(e.end_at), ' · ', (e.modules || []).map((m) => MODULE_INFO[m] ? MODULE_INFO[m].label : m).join(', ')))),
+      el('div', { class: 'row' }, el('a', { class: 'btn ghost sm', href: `#/eventos/${e.id}` }, icon('eye'), 'Ver'), el('a', { class: 'btn sm', href: `#/admin/gestionar/${e.id}` }, icon('settings'), 'Gestionar'))))
+      : el('div', { class: 'empty' }, icon('calendar'), 'Aún no hay eventos. Crea el primero.'));
+  mount(box, list());
+  return box;
+}
+
+async function retosTab() {
+  const box = el('div');
+  const status = sel('status', [['pending', 'Por revisar'], ['approved', 'Aprobados'], ['rejected', 'Rechazados']], 'pending');
+  const load = async () => {
+    const rows = await api('GET', `/admin/claims?status=${status.value}`);
+    mount(box, rows.length ? el('div', { class: 'stack' }, rows.map((c) => {
+      const note = el('input', { maxlength: 300, placeholder: 'Nota para el jugador (opcional)', value: c.review_note || '' });
+      const review = async (st) => { await act(() => api('POST', `/admin/claims/${c.id}`, { status: st, review_note: note.value }), 'Guardado'); load(); };
+      return el('div', { class: 'tile' }, el('div', { class: 'grid g2' },
+        c.has_image ? authImg(`/api/admin/claims/${c.id}/image`, { class: 'imgprev', style: { cursor: 'zoom-in' }, onclick: (e) => modal(c.title, el('img', { class: 'imgprev', src: e.target.src, alt: '' })) }) : el('div', { class: 'empty' }, 'Sin captura (reto sin prueba)'),
+        el('div', { class: 'stack' },
+          el('div', {}, el('b', { style: { fontSize: '1.1rem' } }, c.title, ' '), chip(`+${c.points}`, 'gold'), c.is_test ? chip('PRUEBA', 'warn') : null),
+          el('div', { class: 'small muted' }, c.user, ' · ', c.team || 'sin equipo', ' · ', c.event, ' · ', fmtDate(c.created_at)),
+          c.note ? el('div', {}, '💬 ', c.note) : null,
+          c.flags.length ? el('div', { class: 'small warn' }, '⚠ ', c.flags.join('; ')) : null,
+          note,
+          el('div', { class: 'row' }, el('button', { class: 'btn green', onclick: () => review('approved') }, icon('check'), 'Aprobar'), el('button', { class: 'btn red', onclick: () => review('rejected') }, icon('x'), 'Rechazar')))));
+    })) : el('div', { class: 'empty' }, icon('star'), 'Nada por revisar.'));
+  };
+  status.onchange = load;
+  await load();
+  return el('div', { class: 'stack' }, el('div', { class: 'row' }, el('label', {}, 'Mostrar'), status), box);
 }
 
 function adjustments(ev, { cat }) {
@@ -289,9 +315,22 @@ async function clasesTab() {
       return rf;
     }))), { left: true });
   };
+  const pending = maps.filter((m) => m.status === 'pending');
+  const bulkIn = el('input', { type: 'file', multiple: true, accept: 'image/png,image/jpeg,image/webp', class: 'hidden', onchange: async () => {
+    const fd = new FormData(); [...bulkIn.files].forEach((f) => fd.append('images', f, f.name));
+    const r = await act(() => api('POST', '/admin/classes/bulk', fd, true));
+    toast(`${r.done.length} íconos asignados${r.skipped.length ? ` · sin coincidencia: ${r.skipped.join(', ')}` : ''}`, !!r.skipped.length); refresh();
+  } });
   return el('div', { class: 'stack' },
-    el('p', { class: 'small muted' }, 'Sube tus propios íconos de clase e imágenes de mapas de Koliseo (se re-codifican y se les quitan los metadatos). Desactiva lo que no quieras en los drafts.'),
-    section('Mapas de Koliseo', 'maps', maps, 'map'), section('Clases', 'classes', classes, 'class'));
+    pending.length ? windowBox(`Mapas propuestos por la alianza (${pending.length})`, el('div', { class: 'grid g3' }, pending.map((m) => el('div', { class: 'tile stack' },
+      m.image ? el('img', { class: 'imgprev', src: asset(m.image), alt: m.name }) : null, el('b', {}, m.name), el('div', { class: 'small muted' }, 'Propuesto por ', m.proposer || '?', m.notes ? ` · ${m.notes}` : ''),
+      el('div', { class: 'row' }, el('button', { class: 'btn green sm', onclick: () => act(() => api('POST', `/admin/maps/${m.id}/review`, { approve: true }), 'Mapa agregado').then(refresh) }, icon('check'), 'Agregar'),
+        el('button', { class: 'btn red sm', onclick: () => act(() => api('POST', `/admin/maps/${m.id}/review`, { approve: false }), 'Descartado').then(refresh) }, icon('x'), 'Descartar'))))), { ico: 'map' }) : null,
+    windowBox('Íconos de clase: carga rápida', el('div', { class: 'stack' },
+      el('p', { class: 'muted small' }, 'Selecciona varios archivos a la vez. Se asignan solos por nombre: "iop.png", "yopuka.png", "cra.png", "ecaflip.png"… (acepta nombres en español, francés o inglés).'),
+      bulkIn, el('button', { class: 'btn', onclick: () => bulkIn.click() }, icon('upload'), 'Elegir íconos')), { ico: 'image' }),
+    el('p', { class: 'small muted' }, 'Dofus Touch tiene 15 clases. Las 4 que solo existen en Dofus PC quedaron desactivadas. Ankama anunció la clase Bellaphones para Dofus Touch a fines de 2026: cuando salga, agrégala aquí.'),
+    section('Mapas de Koliseo', 'maps', maps.filter((m) => m.status !== 'pending'), 'map'), section('Clases', 'classes', classes, 'class'));
 }
 
 async function anunciosTab() {

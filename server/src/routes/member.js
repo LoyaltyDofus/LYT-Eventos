@@ -31,8 +31,42 @@ const siteBanner = () => db.prepare("SELECT value FROM settings WHERE key = 'ban
 function eventSummary(e) {
   return {
     id: e.id, name: e.name, kind: e.kind, description: e.description, start_at: e.start_at, end_at: e.end_at,
+    modules: jsonParse(e.modules, []), mode: e.mode, icon: e.icon, location: e.location,
     phase: eventPhase(e), banner: e.banner || siteBanner(), is_test: !!e.is_test,
   };
+}
+
+/** "Para ti": lo que esta persona puede hacer ahora mismo */
+function todoFor(user, events) {
+  const out = [];
+  for (const e of events) {
+    const m = jsonParse(e.modules, []);
+    const live = eventPhase(e) === 'current';
+    if (m.includes('signup')) {
+      const s = db.prepare('SELECT status FROM event_signups WHERE event_id = ? AND user_id = ?').get(e.id, user.id);
+      if (!s) out.push({ icon: 'calendar', title: `Confirma si vas a "${e.name}"`, sub: 'Toca para inscribirte', link: `#/eventos/${e.id}/inscripcion` });
+    }
+    if (live && m.includes('captures')) out.push({ icon: 'camera', title: 'Sube tus combates', sub: `Suman puntos en "${e.name}"`, link: `#/eventos/${e.id}/subir` });
+    if (live && m.includes('challenges')) {
+      const n = db.prepare(`SELECT COUNT(*) c FROM challenges c WHERE c.event_id = ? AND c.active = 1 AND (SELECT COUNT(*) FROM challenge_claims cc WHERE cc.challenge_id = c.id AND cc.user_id = ? AND cc.status != 'rejected') < c.max_per_user`).get(e.id, user.id).c;
+      if (n) out.push({ icon: 'star', title: `${n} reto${n > 1 ? 's' : ''} por completar`, sub: e.name, link: `#/eventos/${e.id}/retos` });
+    }
+    if (live && m.includes('contest')) {
+      const c = jsonParse(e.config, {}).contest || {};
+      if (!c.closed) {
+        const used = db.prepare('SELECT COUNT(*) c FROM contest_votes WHERE event_id = ? AND user_id = ?').get(e.id, user.id).c;
+        if (used < (c.votes_per_user || 3)) out.push({ icon: 'image', title: 'Vota en el concurso', sub: `Te quedan ${(c.votes_per_user || 3) - used} votos · ${e.name}`, link: `#/eventos/${e.id}/concurso` });
+      }
+    }
+  }
+  if (user.team_id) {
+    for (const d of db.prepare("SELECT code, status FROM drafts WHERE status IN ('waiting','running') AND (team_a = ? OR team_b = ?) LIMIT 3").all(user.team_id, user.team_id)) {
+      out.push({ icon: 'dice', title: d.status === 'running' ? '¡Tu equipo está en un draft!' : 'Tu equipo tiene un draft pendiente', sub: 'Entra y marca "Estamos listos"', link: `#/drafts/${d.code}` });
+    }
+  }
+  const rej = db.prepare("SELECT COUNT(*) c FROM submissions WHERE user_id = ? AND status = 'rejected' AND created_at > ?").get(user.id, Date.now() - 2 * 864e5).c;
+  if (rej) out.push({ icon: 'alert', title: `${rej} captura${rej > 1 ? 's' : ''} rechazada${rej > 1 ? 's' : ''}`, sub: 'Mira por qué y vuelve a intentarlo', link: '#/mis-envios' });
+  return out.slice(0, 6);
 }
 
 r.get('/home', (req, res) => {
@@ -44,7 +78,8 @@ r.get('/home', (req, res) => {
     banner: db.prepare("SELECT value FROM settings WHERE key = 'banner'").get().value,
     season_year: db.prepare("SELECT value FROM settings WHERE key = 'season_year'").get().value,
     current: current.map(eventSummary), upcoming: upcoming.map(eventSummary),
-    highlight: highlight ? { ...eventSummary(highlight), standings: highlight.kind === 'pvp_puntos' ? standings(highlight.id) : [] } : null,
+    highlight: highlight ? { ...eventSummary(highlight), standings: highlight.mode !== 'solo' && /captures|challenges|ranking/.test(highlight.modules) ? standings(highlight.id) : [] } : null,
+    todo: todoFor(req.user, [...current, ...upcoming]),
     announcements: db.prepare('SELECT a.id, a.title, a.body, a.pinned, a.created_at, u.display_name author FROM announcements a LEFT JOIN users u ON u.id = a.created_by ORDER BY a.pinned DESC, a.created_at DESC LIMIT 6').all(),
     live_drafts: db.prepare(`SELECT d.id, d.code, ta.name a, tb.name b, d.status FROM drafts d JOIN teams ta ON ta.id=d.team_a JOIN teams tb ON tb.id=d.team_b WHERE d.status IN ('waiting','running')${req.user.role === 'superadmin' ? '' : ' AND d.is_test = 0'} ORDER BY d.created_at DESC LIMIT 5`).all(),
   });
@@ -75,19 +110,20 @@ r.get('/events/:id', wrap(async (req, res) => {
   const matches = db.prepare(`SELECT m.*, ta.name team_a_name, ta.color team_a_color, tb.name team_b_name, tb.color team_b_color,
       (SELECT d.id FROM drafts d WHERE d.match_id = m.id ORDER BY d.id DESC LIMIT 1) draft_id
     FROM matches m LEFT JOIN teams ta ON ta.id = m.team_a LEFT JOIN teams tb ON tb.id = m.team_b WHERE m.event_id = ? ORDER BY m.stage, m.round, m.slot`).all(e.id);
-  const fights = e.kind === 'pvp_puntos' ? db.prepare(`SELECT s.id, s.result, s.fight_type, s.enemies_killed, s.is_focus, COALESCE(s.points_override, s.points) points, s.duration, s.created_at,
+  const hasCaptures = jsonParse(e.modules, []).includes('captures');
+  const fights = hasCaptures ? db.prepare(`SELECT s.id, s.result, s.fight_type, s.enemies_killed, s.is_focus, COALESCE(s.points_override, s.points) points, s.duration, s.created_at,
       t.name team, t.color team_color, a.name alliance, u.display_name uploader
     FROM submissions s LEFT JOIN teams t ON t.id = s.team_id LEFT JOIN alliances a ON a.id = s.alliance_id JOIN users u ON u.id = s.user_id
     WHERE s.event_id = ? AND s.status = 'approved' ORDER BY s.created_at DESC LIMIT 30`).all(e.id).map((f) => ({ ...f, type_label: TYPE_LABELS[f.fight_type] || f.fight_type })) : [];
-  const allianceStats = e.kind === 'pvp_puntos' ? db.prepare(`SELECT a.name, COUNT(*) fights, SUM(s.result='victoria') wins, SUM(s.enemies_killed) kills
+  const allianceStats = hasCaptures ? db.prepare(`SELECT a.name, COUNT(*) fights, SUM(s.result='victoria') wins, SUM(s.enemies_killed) kills
     FROM submissions s JOIN alliances a ON a.id = s.alliance_id WHERE s.event_id = ? AND s.status = 'approved' GROUP BY a.id ORDER BY fights DESC`).all(e.id) : [];
   res.json({
-    event: { ...eventSummary(e), rules: e.rules, prizes: e.prizes, auto_approve: !!e.auto_approve },
+    event: { ...eventSummary(e), rules: e.rules, prizes: e.prizes, auto_approve: !!e.auto_approve, capacity: e.capacity },
+    ...require('./modules').moduleData({ ...e, mods: jsonParse(e.modules, []), cfg: jsonParse(e.config, {}) }, req.user),
     scoring: scoringOf(e), focus, teams, restrictions: restrictionsView(e),
-    standings: e.kind === 'pvp_puntos' ? standings(e.id) : [],
-    ranking: e.kind === 'pvp_puntos' ? playerRanking(e.id) : [],
+    ranking: playerRanking(e.id),
     matches, fights, allianceStats,
-    tournamentTable: e.kind === 'torneo' ? tournamentTable(matches, teams) : [],
+    tournamentTable: matches.some((m) => m.stage === 'grupos') ? tournamentTable(matches, teams) : [],
   });
 }));
 

@@ -162,6 +162,81 @@ addCol('events', 'is_test', 'INTEGER NOT NULL DEFAULT 0');
 addCol('teams', 'is_test', 'INTEGER NOT NULL DEFAULT 0');
 addCol('drafts', 'is_test', 'INTEGER NOT NULL DEFAULT 0');
 
+// Migraciones: eventos modulares
+addCol('events', 'modules', "TEXT NOT NULL DEFAULT '[]'");
+addCol('events', 'mode', "TEXT NOT NULL DEFAULT 'teams'");
+addCol('events', 'icon', "TEXT NOT NULL DEFAULT 'trophy'");
+addCol('events', 'location', 'TEXT');
+addCol('events', 'capacity', 'INTEGER');
+addCol('events', 'config', "TEXT NOT NULL DEFAULT '{}'");
+addCol('adjustments', 'user_id', 'INTEGER');
+// adjustments.team_id pasa a ser opcional (premios individuales en modo solo)
+if (db.prepare('PRAGMA table_info(adjustments)').all().some((c) => c.name === 'team_id' && c.notnull)) {
+  db.exec(`BEGIN;
+    CREATE TABLE adjustments_new (id INTEGER PRIMARY KEY, event_id INTEGER NOT NULL REFERENCES events(id), team_id INTEGER REFERENCES teams(id),
+      points REAL NOT NULL, reason TEXT NOT NULL, created_by INTEGER NOT NULL, created_at INTEGER NOT NULL, user_id INTEGER);
+    INSERT INTO adjustments_new(id, event_id, team_id, points, reason, created_by, created_at, user_id) SELECT id, event_id, team_id, points, reason, created_by, created_at, user_id FROM adjustments;
+    DROP TABLE adjustments; ALTER TABLE adjustments_new RENAME TO adjustments; COMMIT;`);
+}
+addCol('maps', 'status', "TEXT NOT NULL DEFAULT 'approved'");
+addCol('maps', 'proposed_by', 'INTEGER');
+addCol('maps', 'notes', 'TEXT');
+addCol('classes', 'sort', 'INTEGER NOT NULL DEFAULT 0');
+// Eventos viejos: activar módulos según su tipo
+for (const e of db.prepare("SELECT id, kind FROM events WHERE modules = '[]'").all()) {
+  const m = e.kind === 'pvp_puntos' ? ['captures', 'ranking'] : e.kind === 'torneo' ? ['bracket', 'drafts'] : ['signup'];
+  db.prepare('UPDATE events SET modules = ? WHERE id = ?').run(JSON.stringify(m), e.id);
+}
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS event_signups (
+  event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  status TEXT NOT NULL CHECK (status IN ('going','maybe','no')), note TEXT, checked_in_at INTEGER, checked_in_by INTEGER,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (event_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS challenges (
+  id INTEGER PRIMARY KEY, event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', points REAL NOT NULL DEFAULT 1,
+  proof TEXT NOT NULL DEFAULT 'image' CHECK (proof IN ('image','none')), max_per_user INTEGER NOT NULL DEFAULT 1,
+  icon TEXT NOT NULL DEFAULT 'star', active INTEGER NOT NULL DEFAULT 1, sort INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS challenge_claims (
+  id INTEGER PRIMARY KEY, challenge_id INTEGER NOT NULL REFERENCES challenges(id) ON DELETE CASCADE,
+  event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE, user_id INTEGER NOT NULL REFERENCES users(id), team_id INTEGER REFERENCES teams(id),
+  status TEXT NOT NULL CHECK (status IN ('pending','approved','rejected')), file TEXT, mime TEXT, sha256 TEXT, pixel_hash TEXT,
+  note TEXT, flags TEXT NOT NULL DEFAULT '[]', review_note TEXT, reviewed_by INTEGER, reviewed_at INTEGER, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS contest_entries (
+  id INTEGER PRIMARY KEY, event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE, user_id INTEGER NOT NULL REFERENCES users(id),
+  team_id INTEGER REFERENCES teams(id), title TEXT NOT NULL, file TEXT NOT NULL, mime TEXT NOT NULL, sha256 TEXT, pixel_hash TEXT,
+  hidden INTEGER NOT NULL DEFAULT 0, place INTEGER, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS contest_votes (
+  entry_id INTEGER NOT NULL REFERENCES contest_entries(id) ON DELETE CASCADE, event_id INTEGER NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id),
+  created_at INTEGER NOT NULL, PRIMARY KEY (entry_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS raffle_draws (
+  id INTEGER PRIMARY KEY, event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE, pool TEXT NOT NULL,
+  candidates TEXT NOT NULL, winners TEXT NOT NULL, seed TEXT NOT NULL, prize TEXT, created_by INTEGER NOT NULL, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS notifications (
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL,
+  title TEXT NOT NULL, body TEXT, link TEXT, read_at INTEGER, created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(user_id, read_at);
+`);
+
+// Clases: Dofus Touch tiene 15 (las de Dofus PC quedan desactivadas, no se borran)
+const TOUCH_CLASSES = ['Feca', 'Osamodas', 'Anutrof', 'Sram', 'Xelor', 'Zurcarák', 'Aniripsa', 'Yopuka', 'Ocra', 'Sadida', 'Sacrógrito', 'Pandawa', 'Tymador', 'Zobal', 'Steamer'];
+if (!db.prepare("SELECT 1 FROM settings WHERE key = 'classes_touch_v1'").get()) {
+  for (const n of ['Selotrop', 'Hipermago', 'Uginak', 'Forjalanza']) db.prepare('UPDATE classes SET active = 0 WHERE name = ?').run(n);
+  TOUCH_CLASSES.forEach((n, i) => {
+    db.prepare('INSERT OR IGNORE INTO classes(name) VALUES (?)').run(n);
+    db.prepare('UPDATE classes SET sort = ? WHERE name = ?').run(i + 1, n);
+  });
+  db.prepare("INSERT INTO settings(key, value) VALUES ('classes_touch_v1', '1')").run();
+}
+
 // Datos iniciales
 const now = Date.now();
 const setDefault = db.prepare('INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)');
@@ -174,7 +249,7 @@ setDefault.run('registration_open', '1');
 if (db.prepare('SELECT COUNT(*) c FROM classes').get().c === 0) {
   const ins = db.prepare('INSERT INTO classes(name) VALUES (?)');
   for (const c of ['Feca', 'Osamodas', 'Anutrof', 'Sram', 'Xelor', 'Zurcarák', 'Aniripsa', 'Yopuka', 'Ocra', 'Sadida',
-    'Sacrógrito', 'Pandawa', 'Tymador', 'Zobal', 'Steamer', 'Selotrop', 'Hipermago', 'Uginak', 'Forjalanza']) ins.run(c);
+    'Sacrógrito', 'Pandawa', 'Tymador', 'Zobal', 'Steamer']) ins.run(c);
 }
 
 module.exports = { db, DEFAULT_SCORING, DEFAULT_DRAFT_PRESET, now };

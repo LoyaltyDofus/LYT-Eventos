@@ -13,6 +13,10 @@ const { scoringOf, computePoints, standings } = require('../scoring');
 const { TYPE_LABELS } = require('../analyzer/fight');
 const drafts = require('../services/drafts');
 const { notifyDiscord } = require('../services/discord');
+const { notify, notifyAll, notifyTeam } = require('../services/notify');
+const { sendFile, removeFile } = require('../services/images');
+const MODULES = ['signup', 'captures', 'challenges', 'contest', 'bracket', 'drafts', 'raffle', 'ranking'];
+const ICONS = ['trophy', 'sword', 'castle', 'star', 'calendar', 'dice', 'image', 'users', 'flag', 'target', 'skull', 'map'];
 
 const r = express.Router();
 r.use(sec.requireRole('admin'));
@@ -37,6 +41,8 @@ r.get('/overview', (req, res) => {
     pending_users: db.prepare("SELECT COUNT(*) c FROM users WHERE status = 'pending'").get().c,
     pending_characters: db.prepare("SELECT COUNT(*) c FROM characters c JOIN users u ON u.id = c.user_id WHERE c.status = 'pending' AND u.status = 'active'").get().c,
     pending_reviews: db.prepare("SELECT COUNT(*) c FROM submissions WHERE status = 'pending_review' AND event_id IN (SELECT id FROM events WHERE is_test = 0)").get().c,
+    pending_claims: db.prepare("SELECT COUNT(*) c FROM challenge_claims WHERE status = 'pending' AND event_id IN (SELECT id FROM events WHERE is_test = 0)").get().c,
+    pending_maps: db.prepare("SELECT COUNT(*) c FROM maps WHERE status = 'pending'").get().c,
     users: db.prepare("SELECT COUNT(*) c FROM users WHERE status = 'active'").get().c,
     submissions_today: db.prepare('SELECT COUNT(*) c FROM submissions WHERE created_at > ?').get(Date.now() - 864e5).c,
     rejected_today: db.prepare("SELECT COUNT(*) c FROM submissions WHERE status = 'rejected' AND created_at > ?").get(Date.now() - 864e5).c,
@@ -89,6 +95,7 @@ r.post('/users/:id', wrap(async (req, res) => {
     db.prepare(`UPDATE users SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => changes[k]), id);
     if (approving) db.prepare("UPDATE characters SET status = 'approved' WHERE user_id = ? AND status = 'pending'").run(id);
   })();
+  if (approving) notify(id, 'account', '¡Bienvenido a LYT Eventos!', 'Tu cuenta fue aprobada. Ya puedes participar.', '#/');
   if (changes.status && changes.status !== 'active') sec.invalidateUserSessions(id);
   if (changes.role) sec.invalidateUserSessions(id);
   audit(req, 'admin.user_update', `user:${id}`, { before: Object.fromEntries(keys.map((k) => [k, u[k]])), after: changes });
@@ -171,7 +178,9 @@ simpleCrud('alliances', [nameField(40), { name: 'tag', parse: (v) => str(v, 'Tag
 // Clases y mapas con imagen
 for (const table of ['classes', 'maps']) {
   const col = table === 'classes' ? 'icon' : 'image';
-  r.get(`/${table}`, (req, res) => res.json(db.prepare(`SELECT * FROM ${table} ORDER BY name`).all()));
+  r.get(`/${table}`, (req, res) => res.json(db.prepare(table === 'maps'
+    ? 'SELECT m.*, u.display_name proposer FROM maps m LEFT JOIN users u ON u.id = m.proposed_by ORDER BY m.status DESC, m.name'
+    : 'SELECT * FROM classes ORDER BY active DESC, sort, name').all()));
   r.post(`/${table}`, mediaUpload.single('image'), wrap(async (req, res) => {
     const name = str(req.body.name, 'Nombre', { min: 2, max: 40 });
     const img = await saveMedia(req.file, table === 'classes' ? 256 : 1200);
@@ -218,13 +227,27 @@ function parseRestrictions(b) {
 r.get('/events', (req, res) => {
   const evs = db.prepare(`SELECT * FROM events ${isSuper(req) ? '' : 'WHERE is_test = 0'} ORDER BY start_at DESC`).all();
   const et = db.prepare('SELECT event_id, team_id, seed FROM event_teams').all();
-  res.json(evs.map((e) => ({ ...e, scoring: scoringOf(e), restrictions: jsonParse(e.restrictions, {}), teams: et.filter((x) => x.event_id === e.id).map((x) => x.team_id) })));
+  res.json(evs.map((e) => ({ ...e, scoring: scoringOf(e), restrictions: jsonParse(e.restrictions, {}), modules: jsonParse(e.modules, []), config: jsonParse(e.config, {}), teams: et.filter((x) => x.event_id === e.id).map((x) => x.team_id) })));
 });
 
 function saveEvent(req, id) {
   const b = req.body || {};
   const name = str(b.name, 'Nombre', { min: 3, max: 80 });
-  const kind = ['pvp_puntos', 'torneo', 'otro'].includes(b.kind) ? b.kind : (() => { throw new HttpError(400, 'Tipo inválido'); })();
+  const modules = [...new Set((Array.isArray(b.modules) ? b.modules : []).filter((m) => MODULES.includes(m)))];
+  if (!modules.length) throw new HttpError(400, 'Activa al menos un módulo');
+  const kind = modules.includes('captures') ? 'pvp_puntos' : modules.includes('bracket') ? 'torneo' : 'otro';
+  const mode = b.mode === 'solo' ? 'solo' : 'teams';
+  const iconName = ICONS.includes(b.icon) ? b.icon : 'trophy';
+  const location = str(b.location, 'Lugar', { min: 0, max: 80, optional: true });
+  const capacity = b.capacity ? int(b.capacity, 'Cupo', { min: 1, max: 5000 }) : null;
+  const c = b.config || {};
+  const prizes = (Array.isArray(c.contest && c.contest.prizes) ? c.contest.prizes : []).slice(0, 5).map((x) => num(x, 'premio', { min: 0, max: 10000 }));
+  const config = {
+    attendance_points: c.attendance_points ? num(c.attendance_points, 'Puntos por asistencia', { min: 0, max: 10000 }) : 0,
+    contest: { votes_per_user: c.contest && c.contest.votes_per_user ? int(c.contest.votes_per_user, 'Votos', { min: 1, max: 20 }) : 3,
+      max_entries: c.contest && c.contest.max_entries ? int(c.contest.max_entries, 'Participaciones', { min: 1, max: 10 }) : 1, prizes,
+      closed: !!(c.contest && c.contest.closed) },
+  };
   const start = date(b.start_at, 'Inicio'), end = date(b.end_at, 'Fin');
   if (end <= start) throw new HttpError(400, 'La fecha de fin debe ser posterior al inicio');
   const { s, warnings } = parseScoring(b.scoring || {});
@@ -233,20 +256,24 @@ function saveEvent(req, id) {
   const teams = (Array.isArray(b.teams) ? b.teams : []).map((x) => int(x, 'equipo', { min: 1 }));
   const vals = [name, kind, str(b.description, 'Descripción', { min: 0, max: 3000, optional: true }) || '',
     str(b.rules, 'Reglas', { min: 0, max: 10000, optional: true }) || '', str(b.prizes, 'Premios', { min: 0, max: 2000, optional: true }) || '',
-    start, end, JSON.stringify(s), JSON.stringify(restr), focus, bool(b.auto_approve) ? 1 : 0, bool(b.published) ? 1 : 0, Date.now()];
+    start, end, JSON.stringify(s), JSON.stringify(restr), focus, bool(b.auto_approve) ? 1 : 0, bool(b.published) ? 1 : 0,
+    JSON.stringify(modules), mode, iconName, location, capacity, Date.now()];
   const evId = db.transaction(() => {
     let eid = id;
     if (id) {
-      db.prepare(`UPDATE events SET name=?, kind=?, description=?, rules=?, prizes=?, start_at=?, end_at=?, scoring=?, restrictions=?, focus_alliance_id=?, auto_approve=?, published=?, updated_at=? WHERE id = ?`).run(...vals, id);
+      const prev = jsonParse(db.prepare('SELECT config FROM events WHERE id = ?').get(id).config, {});
+      config.contest.closed = !!(prev.contest && prev.contest.closed);
+      db.prepare(`UPDATE events SET name=?, kind=?, description=?, rules=?, prizes=?, start_at=?, end_at=?, scoring=?, restrictions=?, focus_alliance_id=?, auto_approve=?, published=?, modules=?, mode=?, icon=?, location=?, capacity=?, updated_at=?, config=? WHERE id = ?`).run(...vals, JSON.stringify(config), id);
     } else {
-      eid = db.prepare(`INSERT INTO events(name,kind,description,rules,prizes,start_at,end_at,scoring,restrictions,focus_alliance_id,auto_approve,published,updated_at,created_by,created_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(...vals, req.user.id, Date.now()).lastInsertRowid;
+      eid = db.prepare(`INSERT INTO events(name,kind,description,rules,prizes,start_at,end_at,scoring,restrictions,focus_alliance_id,auto_approve,published,modules,mode,icon,location,capacity,updated_at,config,created_by,created_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(...vals, JSON.stringify(config), req.user.id, Date.now()).lastInsertRowid;
     }
     db.prepare('DELETE FROM event_teams WHERE event_id = ?').run(eid);
     teams.forEach((t, i) => db.prepare('INSERT INTO event_teams(event_id, team_id, seed) VALUES (?,?,?)').run(eid, t, i + 1));
     return eid;
   })();
-  audit(req, id ? 'admin.event_update' : 'admin.event_create', `event:${evId}`, { name, kind, start, end, scoring: s, restrictions: restr, focus, teams });
+  audit(req, id ? 'admin.event_update' : 'admin.event_create', `event:${evId}`, { name, modules, mode, start, end, scoring: s, restrictions: restr, focus, teams, config });
+  if (!id && bool(b.published) && bool(b.notify)) notifyAll('event', `Nuevo evento: ${name}`, 'Toca para ver los detalles', `#/eventos/${evId}`);
   return { id: evId, warnings };
 }
 r.post('/events', wrap(async (req, res) => res.json(saveEvent(req, null))));
@@ -321,18 +348,23 @@ r.post('/submissions/:id', wrap(async (req, res) => {
     .run(status, fight.result, fight.type, fight.enemiesKilled || 0, allianceId, isFocus ? 1 : 0, p.points, override, JSON.stringify({ ...fight, breakdown: p.breakdown }), note, req.user.id, Date.now(), id);
   audit(req, 'admin.submission_review', `submission:${id}`, { from: s.status, to: status, points: p.points, override, note, result: fight.result, type: fight.type, killed: fight.enemiesKilled });
   if (status === 'approved' && s.status !== 'approved') notifyDiscord(id);
+  if (status !== s.status && status !== 'pending_review') notify(s.user_id, 'submission', status === 'approved' ? `Combate aprobado (+${override ?? p.points} pts)` : 'Combate rechazado', note || (status === 'approved' ? 'Ya cuenta para tu equipo.' : 'Revisa el motivo en Mis envíos.'), '#/mis-envios');
   res.json({ ok: true, points: override ?? p.points });
 }));
 
 // ---------- Ajustes de puntos ----------
-r.get('/events/:id/adjustments', (req, res) => res.json(db.prepare(`SELECT a.*, t.name team, u.display_name by_name FROM adjustments a JOIN teams t ON t.id = a.team_id JOIN users u ON u.id = a.created_by WHERE a.event_id = ? ORDER BY a.created_at DESC`).all(Number(req.params.id))));
+r.get('/events/:id/adjustments', (req, res) => res.json(db.prepare(`SELECT a.*, COALESCE(t.name, p.display_name) team, u.display_name by_name FROM adjustments a LEFT JOIN teams t ON t.id = a.team_id LEFT JOIN users p ON p.id = a.user_id JOIN users u ON u.id = a.created_by WHERE a.event_id = ? ORDER BY a.created_at DESC`).all(Number(req.params.id))));
 r.post('/events/:id/adjustments', wrap(async (req, res) => {
   const eventId = int(req.params.id, 'evento');
-  const teamId = int(req.body.team_id, 'equipo', { min: 1 });
+  const teamId = req.body.team_id ? int(req.body.team_id, 'equipo', { min: 1 }) : null;
+  const userId = req.body.user_id ? int(req.body.user_id, 'jugador', { min: 1 }) : null;
+  if (!teamId && !userId) throw new HttpError(400, 'Elige un equipo o un jugador');
   const points = num(req.body.points, 'puntos', { min: -100000, max: 100000 });
   const reason = str(req.body.reason, 'Motivo', { min: 3, max: 200 });
-  const row = db.prepare('INSERT INTO adjustments(event_id,team_id,points,reason,created_by,created_at) VALUES (?,?,?,?,?,?)').run(eventId, teamId, points, reason, req.user.id, Date.now());
-  audit(req, 'admin.adjustment', `event:${eventId}`, { teamId, points, reason, id: row.lastInsertRowid });
+  const row = db.prepare('INSERT INTO adjustments(event_id,team_id,user_id,points,reason,created_by,created_at) VALUES (?,?,?,?,?,?,?)').run(eventId, teamId, userId, points, reason, req.user.id, Date.now());
+  if (userId) notify(userId, 'points', `${points > 0 ? '+' : ''}${points} pts`, reason, `#/eventos/${eventId}`);
+  else notifyTeam(teamId, 'points', `Tu equipo: ${points > 0 ? '+' : ''}${points} pts`, reason, `#/eventos/${eventId}`);
+  audit(req, 'admin.adjustment', `event:${eventId}`, { teamId, userId, points, reason, id: row.lastInsertRowid });
   res.json({ ok: true, standings: standings(eventId) });
 }));
 
@@ -437,6 +469,146 @@ r.post('/drafts', wrap(async (req, res) => {
   res.json({ id });
 }));
 r.post('/drafts/:id/control', wrap(async (req, res) => { drafts.adminControl(req, req.params.id, String(req.body.op)); res.json({ ok: true }); }));
+
+// ---------- Retos ----------
+r.get('/events/:id/challenges', (req, res) => res.json(db.prepare('SELECT * FROM challenges WHERE event_id = ? ORDER BY sort, id').all(Number(req.params.id))));
+function challengeBody(b) {
+  return [str(b.title, 'Título', { min: 2, max: 80 }), str(b.description, 'Descripción', { min: 0, max: 600, optional: true }) || '',
+    num(b.points, 'Puntos', { min: -1000, max: 10000 }), b.proof === 'none' ? 'none' : 'image', int(b.max_per_user || 1, 'Veces por persona', { min: 1, max: 100 }),
+    ICONS.includes(b.icon) ? b.icon : 'star', int(b.sort || 0, 'Orden', { min: 0, max: 1000 })];
+}
+r.post('/events/:id/challenges', wrap(async (req, res) => {
+  const eid = int(req.params.id, 'evento');
+  const row = db.prepare('INSERT INTO challenges(event_id,title,description,points,proof,max_per_user,icon,sort,created_at) VALUES (?,?,?,?,?,?,?,?,?)').run(eid, ...challengeBody(req.body), Date.now());
+  audit(req, 'admin.challenge_create', `challenge:${row.lastInsertRowid}`, req.body);
+  res.json({ id: row.lastInsertRowid });
+}));
+r.post('/challenges/:id', wrap(async (req, res) => {
+  const id = int(req.params.id, 'id');
+  const v = challengeBody(req.body);
+  db.prepare('UPDATE challenges SET title=?, description=?, points=?, proof=?, max_per_user=?, icon=?, sort=?, active=? WHERE id=?').run(...v, req.body.active === false || req.body.active === '0' ? 0 : 1, id);
+  audit(req, 'admin.challenge_update', `challenge:${id}`, req.body);
+  res.json({ ok: true });
+}));
+r.get('/claims', (req, res) => {
+  const status = ['pending', 'approved', 'rejected'].includes(req.query.status) ? req.query.status : 'pending';
+  res.json(db.prepare(`SELECT cc.id, cc.status, cc.note, cc.review_note, cc.created_at, cc.file IS NOT NULL has_image, cc.flags, ch.title, ch.points, ch.proof,
+      e.name event, e.is_test, u.display_name user, t.name team FROM challenge_claims cc JOIN challenges ch ON ch.id = cc.challenge_id JOIN events e ON e.id = cc.event_id
+      JOIN users u ON u.id = cc.user_id LEFT JOIN teams t ON t.id = cc.team_id WHERE cc.status = ? ${isSuper(req) ? '' : 'AND e.is_test = 0'} ORDER BY cc.created_at ${status === 'pending' ? 'ASC' : 'DESC'} LIMIT 200`).all(status)
+    .map((x) => ({ ...x, flags: jsonParse(x.flags, []) })));
+});
+r.post('/claims/:id', wrap(async (req, res) => {
+  const id = int(req.params.id, 'id');
+  const c = db.prepare('SELECT cc.*, ch.title, ch.points FROM challenge_claims cc JOIN challenges ch ON ch.id = cc.challenge_id WHERE cc.id = ?').get(id);
+  if (!c) throw new HttpError(404, 'No encontrado');
+  const status = ['approved', 'rejected', 'pending'].includes(req.body.status) ? req.body.status : null;
+  if (!status) throw new HttpError(400, 'Estado inválido');
+  const note = str(req.body.review_note, 'Nota', { min: 0, max: 300, optional: true });
+  db.prepare('UPDATE challenge_claims SET status = ?, review_note = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?').run(status, note, req.user.id, Date.now(), id);
+  audit(req, 'admin.claim_review', `claim:${id}`, { from: c.status, to: status, note });
+  if (status !== c.status && status !== 'pending') notify(c.user_id, 'challenge', status === 'approved' ? `Reto completado: ${c.title} (+${c.points})` : `Reto rechazado: ${c.title}`, note || null, `#/eventos/${c.event_id}/retos`);
+  res.json({ ok: true });
+}));
+r.get('/claims/:id/image', wrap(async (req, res) => {
+  const c = db.prepare('SELECT file, mime FROM challenge_claims WHERE id = ?').get(int(req.params.id, 'id'));
+  if (!c || !c.file) throw new HttpError(404, 'No encontrado');
+  sendFile(res, c.file, c.mime);
+}));
+
+// ---------- Inscripciones y asistencia ----------
+r.get('/events/:id/signups', (req, res) => res.json(db.prepare(`SELECT es.user_id, es.status, es.note, es.checked_in_at, u.display_name name, t.name team
+  FROM event_signups es JOIN users u ON u.id = es.user_id LEFT JOIN teams t ON t.id = u.team_id WHERE es.event_id = ? ORDER BY es.status, u.display_name`).all(Number(req.params.id))));
+r.post('/events/:id/checkin/:uid', wrap(async (req, res) => {
+  const eid = int(req.params.id, 'evento'), uid = int(req.params.uid, 'usuario');
+  const on = bool(req.body.on);
+  const t = Date.now();
+  db.prepare(`INSERT INTO event_signups(event_id, user_id, status, created_at, updated_at, checked_in_at, checked_in_by) VALUES (?,?, 'going', ?, ?, ?, ?)
+    ON CONFLICT(event_id, user_id) DO UPDATE SET checked_in_at = excluded.checked_in_at, checked_in_by = excluded.checked_in_by, updated_at = excluded.updated_at`).run(eid, uid, t, t, on ? t : null, req.user.id);
+  audit(req, on ? 'admin.checkin' : 'admin.checkout', `event:${eid}`, { user: uid });
+  res.json({ ok: true });
+}));
+
+// ---------- Concurso ----------
+r.post('/contest/:id/hide', wrap(async (req, res) => {
+  const id = int(req.params.id, 'id');
+  db.prepare('UPDATE contest_entries SET hidden = ? WHERE id = ?').run(bool(req.body.hidden) ? 1 : 0, id);
+  audit(req, 'admin.contest_hide', `entry:${id}`, { hidden: bool(req.body.hidden) });
+  res.json({ ok: true });
+}));
+r.post('/events/:id/contest/close', wrap(async (req, res) => {
+  const e = db.prepare('SELECT * FROM events WHERE id = ?').get(int(req.params.id, 'evento'));
+  if (!e) throw new HttpError(404, 'No encontrado');
+  const cfg_ = jsonParse(e.config, {});
+  const c = cfg_.contest || {};
+  if (c.closed) throw new HttpError(400, 'El concurso ya está cerrado');
+  const ranked = db.prepare(`SELECT ce.*, (SELECT COUNT(*) FROM contest_votes v WHERE v.entry_id = ce.id) votes FROM contest_entries ce WHERE ce.event_id = ? AND ce.hidden = 0 ORDER BY votes DESC, ce.created_at ASC`).all(e.id);
+  const prizes = c.prizes || [];
+  db.transaction(() => {
+    ranked.forEach((x, i) => {
+      db.prepare('UPDATE contest_entries SET place = ? WHERE id = ?').run(i + 1, x.id);
+      const pts = prizes[i];
+      if (pts) db.prepare('INSERT INTO adjustments(event_id, team_id, user_id, points, reason, created_by, created_at) VALUES (?,?,?,?,?,?,?)').run(e.id, x.team_id || null, x.user_id, pts, `Concurso: ${i + 1}º lugar (${x.votes} votos)`, req.user.id, Date.now());
+    });
+    cfg_.contest = { ...c, closed: true };
+    db.prepare('UPDATE events SET config = ? WHERE id = ?').run(JSON.stringify(cfg_), e.id);
+  })();
+  ranked.slice(0, 3).forEach((x, i) => notify(x.user_id, 'contest', `¡Quedaste en ${i + 1}º lugar del concurso!`, `${x.title} · ${x.votes} votos`, `#/eventos/${e.id}/concurso`));
+  audit(req, 'admin.contest_close', `event:${e.id}`, { ranking: ranked.map((x) => ({ id: x.id, votes: x.votes })) });
+  res.json({ ok: true });
+}));
+
+// ---------- Sorteo (verificable) ----------
+r.post('/events/:id/raffle', wrap(async (req, res) => {
+  const e = db.prepare('SELECT * FROM events WHERE id = ?').get(int(req.params.id, 'evento'));
+  if (!e) throw new HttpError(404, 'No encontrado');
+  const pool = ['going', 'checked_in', 'all'].includes(req.body.pool) ? req.body.pool : 'going';
+  const n = int(req.body.winners || 1, 'Ganadores', { min: 1, max: 50 });
+  const prize = str(req.body.prize, 'Premio', { min: 0, max: 120, optional: true });
+  const where = pool === 'checked_in' ? 'es.checked_in_at IS NOT NULL' : pool === 'going' ? "es.status = 'going'" : "es.status != 'no'";
+  const cands = db.prepare(`SELECT es.user_id, u.display_name name FROM event_signups es JOIN users u ON u.id = es.user_id WHERE es.event_id = ? AND ${where} AND u.status = 'active' ORDER BY es.user_id`).all(e.id);
+  if (!cands.length) throw new HttpError(400, 'No hay participantes en ese grupo');
+  // Semilla aleatoria pública: cualquiera puede recalcular el orden con sha256(semilla + ':' + id)
+  const seed = crypto.randomBytes(32).toString('hex');
+  const order = cands.map((c) => ({ ...c, k: crypto.createHash('sha256').update(`${seed}:${c.user_id}`).digest('hex') })).sort((a, b) => (a.k < b.k ? -1 : 1));
+  const winners = order.slice(0, n).map(({ user_id, name }) => ({ user_id, name }));
+  const row = db.prepare('INSERT INTO raffle_draws(event_id, pool, candidates, winners, seed, prize, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)')
+    .run(e.id, pool, JSON.stringify(cands.map((c) => c.user_id)), JSON.stringify(winners), seed, prize, req.user.id, Date.now());
+  winners.forEach((w) => notify(w.user_id, 'raffle', '¡Ganaste el sorteo!', prize ? `Premio: ${prize}` : e.name, `#/eventos/${e.id}/sorteo`));
+  audit(req, 'admin.raffle', `raffle:${row.lastInsertRowid}`, { pool, candidates: cands.length, winners, seed });
+  res.json({ ok: true, winners, seed, candidates: cands.length });
+}));
+
+// ---------- Mapas propuestos y carga masiva de íconos ----------
+r.post('/maps/:id/review', wrap(async (req, res) => {
+  const id = int(req.params.id, 'id');
+  const m = db.prepare('SELECT * FROM maps WHERE id = ?').get(id);
+  if (!m) throw new HttpError(404, 'No encontrado');
+  if (bool(req.body.approve)) db.prepare("UPDATE maps SET status = 'approved', active = 1 WHERE id = ?").run(id);
+  else db.prepare('DELETE FROM maps WHERE id = ?').run(id);
+  if (m.proposed_by) notify(m.proposed_by, 'map', bool(req.body.approve) ? `Tu mapa "${m.name}" fue agregado` : `Tu mapa "${m.name}" no se agregó`, null, '#/drafts');
+  audit(req, 'admin.map_review', `map:${id}`, { approve: bool(req.body.approve), name: m.name });
+  res.json({ ok: true });
+}));
+const bulkUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024, files: 30 }, fileFilter: (req, file, cb) => cb(null, /^image\/(png|jpe?g|webp)$/.test(file.mimetype)) });
+const CLASS_ALIASES = { iop: 'Yopuka', yopuka: 'Yopuka', cra: 'Ocra', ocra: 'Ocra', eniripsa: 'Aniripsa', aniripsa: 'Aniripsa', ecaflip: 'Zurcarák', zurcarak: 'Zurcarák',
+  enutrof: 'Anutrof', anutrof: 'Anutrof', sacrieur: 'Sacrógrito', sacrier: 'Sacrógrito', sacrogrito: 'Sacrógrito', roublard: 'Tymador', rogue: 'Tymador', tymador: 'Tymador',
+  zobal: 'Zobal', masqueraider: 'Zobal', steamer: 'Steamer', foggernaut: 'Steamer', feca: 'Feca', osamodas: 'Osamodas', sram: 'Sram', xelor: 'Xelor', sadida: 'Sadida', pandawa: 'Pandawa' };
+r.post('/classes/bulk', bulkUpload.array('images', 30), wrap(async (req, res) => {
+  const classes = db.prepare('SELECT id, name FROM classes').all();
+  const done = [], skipped = [];
+  for (const f of req.files || []) {
+    const base = normName(path.parse(f.originalname).name).replace(/[^a-z]/g, '');
+    const target = CLASS_ALIASES[base] || (classes.find((c) => normName(c.name).replace(/[^a-z]/g, '') === base) || {}).name
+      || Object.entries(CLASS_ALIASES).find(([k]) => base.includes(k))?.[1];
+    const cls = target && classes.find((c) => c.name === target);
+    if (!cls) { skipped.push(f.originalname); continue; }
+    const img = await saveMedia(f, 256);
+    db.prepare('UPDATE classes SET icon = ? WHERE id = ?').run(img, cls.id);
+    done.push(`${f.originalname} → ${cls.name}`);
+  }
+  audit(req, 'admin.classes_bulk', null, { done, skipped });
+  res.json({ done, skipped });
+}));
 
 // ---------- Anuncios ----------
 r.post('/announcements', wrap(async (req, res) => {

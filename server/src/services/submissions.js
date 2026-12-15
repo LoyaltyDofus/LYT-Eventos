@@ -32,7 +32,7 @@ async function processSubmission(req, eventId, files, allianceId, comment, opts 
   if (ev.is_test && req.user.role !== 'superadmin') throw new HttpError(404, 'Evento no encontrado');
   const user = ev.is_test && opts.teamId ? { ...req.user, team_id: opts.teamId } : req.user;
   const T = ev.is_test ? 1 : 0; // los duplicados se buscan solo dentro del mismo "mundo" (pruebas o real)
-  if (ev.kind !== 'pvp_puntos') throw new HttpError(400, 'Este evento no recibe capturas de combates');
+  if (!jsonParse(ev.modules, []).includes('captures')) throw new HttpError(400, 'Este evento no recibe capturas de combates');
   if (!eventIsOpen(ev)) throw new HttpError(400, 'El evento no está activo: no se aceptan capturas');
   if (!user.team_id) throw new HttpError(400, 'No tienes equipo asignado. Pide a un admin que te asigne uno.');
   const hasTeams = db.prepare('SELECT COUNT(*) c FROM event_teams WHERE event_id = ?').get(eventId).c > 0;
